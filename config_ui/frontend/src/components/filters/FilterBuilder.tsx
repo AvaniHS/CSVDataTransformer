@@ -1,0 +1,311 @@
+import { Plus, Trash2 } from "lucide-react";
+
+import { SearchableCombobox } from "@/components/SearchableCombobox";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { PredicateRow } from "@/components/filters/PredicateRow";
+import { LOGIC_OPTIONS } from "@/lib/filters/options";
+import {
+  appendFilterNode,
+  removeFilterNode,
+  updateFilterNode,
+} from "@/lib/filters/tree";
+import type { ComboboxOption } from "@/lib/combobox";
+import {
+  createFilterExpression,
+  createFilterGroup,
+  createFilterPredicate,
+  type FilterExpression,
+  type FilterGroup,
+  type FilterNode,
+} from "@/types/filters";
+
+type FilterBuilderProps = {
+  filters: FilterNode[];
+  onChange: (filters: FilterNode[]) => void;
+  emptyMessage?: string;
+  allowExpressions?: boolean;
+  /** Used for both sides when scoped options are omitted. */
+  columnOptions?: ComboboxOption[];
+  leftColumnOptions?: ComboboxOption[];
+  rightColumnOptions?: ComboboxOption[];
+  leftLabel?: string;
+  rightLabel?: string;
+};
+
+function resolveColumnOptions({
+  columnOptions,
+  leftColumnOptions,
+  rightColumnOptions,
+}: Pick<
+  FilterBuilderProps,
+  "columnOptions" | "leftColumnOptions" | "rightColumnOptions"
+>) {
+  const left = leftColumnOptions ?? columnOptions ?? [];
+  const right = rightColumnOptions ?? columnOptions ?? left;
+  return { left, right };
+}
+
+function ExpressionRow({
+  expression,
+  onChange,
+  onRemove,
+}: {
+  expression: FilterExpression;
+  onChange: (expression: FilterExpression) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-3 sm:flex-row sm:items-end">
+      <label className="grid min-w-0 flex-1 gap-1 text-xs">
+        <span className="font-medium text-[var(--color-text-muted)]">
+          Expression
+        </span>
+        <Input
+          value={expression.value}
+          onChange={(event) =>
+            onChange({ ...expression, value: event.target.value })
+          }
+          placeholder="alias__column > 0"
+          className="font-mono"
+          aria-label="Filter expression"
+        />
+      </label>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-9 w-9 shrink-0 p-0 text-[var(--color-error)] hover:text-[var(--color-error)]"
+        onClick={onRemove}
+        aria-label="Remove expression"
+        title="Remove expression"
+      >
+        <Trash2 className="size-4" aria-hidden />
+      </Button>
+    </div>
+  );
+}
+
+function FilterGroupEditor({
+  group,
+  onChange,
+  onRemove,
+  builderProps,
+}: {
+  group: FilterGroup;
+  onChange: (group: FilterGroup) => void;
+  onRemove: () => void;
+  builderProps: Omit<FilterBuilderProps, "filters" | "onChange">;
+}) {
+  const updateConditions = (conditions: FilterNode[]) => {
+    onChange({ ...group, conditions });
+  };
+
+  return (
+    <div className="rounded-md border border-[var(--color-accent-subtle)] bg-[var(--color-accent-subtle)]/20 p-3">
+      <div className="mb-3 flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-xs">
+          <span className="font-medium text-[var(--color-text-muted)]">Logic</span>
+          <SearchableCombobox
+            options={LOGIC_OPTIONS}
+            value={group.logic}
+            onValueChange={(value) =>
+              onChange({ ...group, logic: value as FilterGroup["logic"] })
+            }
+            placeholder="AND / OR"
+            emptyMessage="No logic"
+            aria-label="Group logic"
+            className="w-32"
+          />
+        </label>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="ml-auto h-9 w-9 p-0 text-[var(--color-error)] hover:text-[var(--color-error)]"
+          onClick={onRemove}
+          aria-label="Remove group"
+          title="Remove group"
+        >
+          <Trash2 className="size-4" aria-hidden />
+        </Button>
+      </div>
+
+      <FilterNodeList
+        filters={group.conditions}
+        onChange={updateConditions}
+        {...builderProps}
+      />
+    </div>
+  );
+}
+
+function FilterNodeList({
+  filters,
+  onChange,
+  allowExpressions = true,
+  columnOptions,
+  leftColumnOptions,
+  rightColumnOptions,
+  leftLabel,
+  rightLabel,
+}: FilterBuilderProps) {
+  const { left, right } = resolveColumnOptions({
+    columnOptions,
+    leftColumnOptions,
+    rightColumnOptions,
+  });
+
+  const removeNode = (nodeId: string) => {
+    onChange(removeFilterNode(filters, nodeId));
+  };
+
+  const updateNode = (
+    nodeId: string,
+    updater: (node: FilterNode) => FilterNode,
+  ) => {
+    onChange(updateFilterNode(filters, nodeId, updater));
+  };
+
+  return (
+    <div className="space-y-2">
+      {filters.map((node) => {
+        if (node.kind === "predicate") {
+          return (
+            <PredicateRow
+              key={node.id}
+              predicate={node}
+              leftColumnOptions={left}
+              rightColumnOptions={right}
+              leftLabel={leftLabel}
+              rightLabel={rightLabel}
+              onChange={(predicate) => updateNode(node.id, () => predicate)}
+              onRemove={() => removeNode(node.id)}
+            />
+          );
+        }
+
+        if (node.kind === "expression") {
+          return (
+            <ExpressionRow
+              key={node.id}
+              expression={node}
+              onChange={(expression) => updateNode(node.id, () => expression)}
+              onRemove={() => removeNode(node.id)}
+            />
+          );
+        }
+
+        return (
+          <FilterGroupEditor
+            key={node.id}
+            group={node}
+            onChange={(group) => updateNode(node.id, () => group)}
+            onRemove={() => removeNode(node.id)}
+            builderProps={{
+              allowExpressions,
+              columnOptions,
+              leftColumnOptions,
+              rightColumnOptions,
+              leftLabel,
+              rightLabel,
+            }}
+          />
+        );
+      })}
+
+      <div className="flex flex-wrap gap-2 pt-1">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() =>
+            onChange(appendFilterNode(filters, createFilterPredicate()))
+          }
+        >
+          <Plus className="size-4" aria-hidden />
+          Add predicate
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() =>
+            onChange(appendFilterNode(filters, createFilterGroup()))
+          }
+        >
+          <Plus className="size-4" aria-hidden />
+          Add group
+        </Button>
+        {allowExpressions ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onChange(appendFilterNode(filters, createFilterExpression()))
+            }
+          >
+            <Plus className="size-4" aria-hidden />
+            Add expression
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function FilterBuilder({
+  filters,
+  onChange,
+  emptyMessage = "No filters defined.",
+  allowExpressions = true,
+  columnOptions,
+  leftColumnOptions,
+  rightColumnOptions,
+  leftLabel,
+  rightLabel,
+}: FilterBuilderProps) {
+  const { left } = resolveColumnOptions({
+    columnOptions,
+    leftColumnOptions,
+    rightColumnOptions,
+  });
+
+  if (left.length === 0) {
+    return (
+      <p className="text-xs text-[var(--color-text-muted)]">{emptyMessage}</p>
+    );
+  }
+
+  if (filters.length === 0) {
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-[var(--color-text-muted)]">{emptyMessage}</p>
+        <FilterNodeList
+          filters={filters}
+          onChange={onChange}
+          allowExpressions={allowExpressions}
+          columnOptions={columnOptions}
+          leftColumnOptions={leftColumnOptions}
+          rightColumnOptions={rightColumnOptions}
+          leftLabel={leftLabel}
+          rightLabel={rightLabel}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <FilterNodeList
+      filters={filters}
+      onChange={onChange}
+      allowExpressions={allowExpressions}
+      columnOptions={columnOptions}
+      leftColumnOptions={leftColumnOptions}
+      rightColumnOptions={rightColumnOptions}
+      leftLabel={leftLabel}
+      rightLabel={rightLabel}
+    />
+  );
+}
