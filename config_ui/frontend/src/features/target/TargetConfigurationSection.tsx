@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FileDown, Plus } from "lucide-react";
 
 import { SearchableCombobox } from "@/components/SearchableCombobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useSessionFilesUi } from "@/context/SessionFilesUiContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   TargetColumnList,
@@ -21,6 +22,8 @@ export function TargetConfigurationSection() {
     deleteTargetColumn,
     loadTargetFromTemplate,
   } = useWorkspace();
+  const { openManageFiles } = useSessionFilesUi();
+  const manageLinkRef = useRef<HTMLButtonElement>(null);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(
     null,
@@ -37,24 +40,42 @@ export function TargetConfigurationSection() {
   );
 
   const hasColumns = activeBlueprint.target.columns.length > 0;
+  const hasTargetFiles = targetFiles.length > 0;
+
+  function openTargetsManage() {
+    openManageFiles("targets", manageLinkRef.current);
+  }
 
   return (
     <div className="space-y-4">
-      <label className="grid max-w-md gap-1 text-xs">
-        <span className="font-medium text-[var(--color-text-muted)]">
-          Output file name
-        </span>
-        <Input
-          value={activeBlueprint.target.fileName}
-          onChange={(event) => updateTargetFileName(event.target.value)}
-          placeholder="employees_export.csv"
-          aria-label="Output file name"
-          autoComplete="off"
-        />
-        <span className="text-[var(--color-text-subtle)]">
-          Maps to <code className="font-mono">target.file_name</code>
-        </span>
-      </label>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <label className="grid max-w-md min-w-0 flex-1 gap-1 text-xs">
+          <span className="font-medium text-[var(--color-text-muted)]">
+            Output file name
+          </span>
+          <Input
+            value={activeBlueprint.target.fileName}
+            onChange={(event) => updateTargetFileName(event.target.value)}
+            placeholder="employees_export.csv"
+            aria-label="Output file name"
+            autoComplete="off"
+          />
+          <span className="text-[var(--color-text-subtle)]">
+            Maps to <code className="font-mono">target.file_name</code>
+          </span>
+        </label>
+        <Button
+          ref={manageLinkRef}
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          onClick={openTargetsManage}
+          title="Open Manage files on the Targets tab"
+        >
+          {hasTargetFiles ? "Upload more…" : "Manage files"}
+        </Button>
+      </div>
 
       <div className="space-y-2">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
@@ -77,27 +98,39 @@ export function TargetConfigurationSection() {
             onValueChange={setSelectedTemplateId}
             placeholder="Select uploaded target CSV…"
             emptyMessage={
-              targetFiles.length === 0
-                ? "Upload a target CSV in Session files first"
-                : "No matches"
+              hasTargetFiles
+                ? "No matches"
+                : "Upload a target CSV in Session files first"
             }
-            disabled={targetFiles.length === 0}
+            disabled={!hasTargetFiles}
             aria-label="Target CSV template"
           />
         </label>
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={!selectedTemplateId}
-          onClick={() => {
-            if (selectedTemplateId) {
-              loadTargetFromTemplate(selectedTemplateId);
+        {hasTargetFiles ? (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!selectedTemplateId}
+            onClick={() => {
+              if (selectedTemplateId) {
+                loadTargetFromTemplate(selectedTemplateId);
+              }
+            }}
+          >
+            <FileDown className="size-4" aria-hidden />
+            Load template
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={(event) =>
+              openManageFiles("targets", event.currentTarget)
             }
-          }}
-        >
-          <FileDown className="size-4" aria-hidden />
-          Load template
-        </Button>
+          >
+            Upload templates
+          </Button>
+        )}
       </div>
 
       {hasColumns ? (

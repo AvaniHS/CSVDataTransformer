@@ -1,6 +1,5 @@
 import { AlertTriangle, Trash2, Upload } from "lucide-react";
 
-import { SchemaPreviewTable } from "@/components/SchemaPreviewTable";
 import { Button } from "@/components/ui/button";
 import type { UploadedTargetFile } from "@/types/files";
 
@@ -9,6 +8,7 @@ type TargetFileCardProps = {
   onRemove: (id: string) => void;
 };
 
+/** Manage-drawer target row — remove + header-only strip warning (§5.2). */
 export function TargetFileCard({ file, onRemove }: TargetFileCardProps) {
   const stripped = file.dataRowsStripped > 0;
 
@@ -55,16 +55,6 @@ export function TargetFileCard({ file, onRemove }: TargetFileCardProps) {
           Header-only target template — no data rows found.
         </p>
       )}
-
-      <div className="mt-3">
-        <p className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">
-          Target schema preview
-        </p>
-        <SchemaPreviewTable
-          columns={file.columns}
-          emptyMessage="No columns found."
-        />
-      </div>
     </article>
   );
 }

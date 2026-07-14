@@ -1,6 +1,5 @@
 import { AlertTriangle, Trash2, Upload } from "lucide-react";
 
-import { SchemaPreviewTable } from "@/components/SchemaPreviewTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { UploadedSourceFile } from "@/types/files";
@@ -11,6 +10,7 @@ type SourceFileCardProps = {
   onRemove: (id: string) => void;
 };
 
+/** Manage-drawer source row — alias + remove (schema lives in Preview). */
 export function SourceFileCard({
   file,
   onAliasChange,
@@ -25,6 +25,11 @@ export function SourceFileCard({
           </h4>
           <p className="mt-0.5 text-xs text-[var(--color-text-subtle)]">
             {file.columns.length} column{file.columns.length === 1 ? "" : "s"}
+            {file.sampleRows.length > 0
+              ? ` · ${file.sampleRows.length} sample row${
+                  file.sampleRows.length === 1 ? "" : "s"
+                }`
+              : " · no sample rows"}
           </p>
         </div>
 
@@ -50,17 +55,6 @@ export function SourceFileCard({
           autoComplete="off"
         />
       </label>
-
-      <div className="mt-3">
-        <p className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">
-          Schema preview
-        </p>
-        <SchemaPreviewTable
-          columns={file.columns}
-          rows={file.sampleRows}
-          emptyMessage="No data rows in file."
-        />
-      </div>
     </article>
   );
 }

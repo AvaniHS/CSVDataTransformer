@@ -1,6 +1,7 @@
+import { SessionFilesUiProvider } from "@/context/SessionFilesUiContext";
 import { WorkspaceProvider, useWorkspace } from "@/context/WorkspaceContext";
 import { JsonPreviewPanel } from "@/features/preview/JsonPreviewPanel";
-import { SessionUploadPanel } from "@/features/upload/SessionUploadPanel";
+import { SessionFilesStrip } from "@/features/upload/SessionFilesStrip";
 import { BlueprintSidebar } from "@/layouts/BlueprintSidebar";
 import { BlueprintViewport } from "@/layouts/BlueprintViewport";
 import { GlobalHeader } from "@/layouts/GlobalHeader";
@@ -20,15 +21,17 @@ function WorkspaceShell() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <GlobalHeader />
-      <SessionUploadPanel />
-      <div className="flex min-h-0 flex-1">
-        <BlueprintSidebar />
-        <BlueprintViewport activeBlueprint={activeBlueprint} />
+    <SessionFilesUiProvider>
+      <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+        <GlobalHeader />
+        <SessionFilesStrip />
+        <div className="flex min-h-0 flex-1">
+          <BlueprintSidebar />
+          <BlueprintViewport activeBlueprint={activeBlueprint} />
+        </div>
+        <JsonPreviewPanel />
       </div>
-      <JsonPreviewPanel />
-    </div>
+    </SessionFilesUiProvider>
   );
 }
 

@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 import { SchemaPreviewTable } from "@/components/SchemaPreviewTable";
 import { SearchableCombobox } from "@/components/SearchableCombobox";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useSessionFilesUi } from "@/context/SessionFilesUiContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import type { ComboboxOption } from "@/lib/combobox";
 import { issuesForSection } from "@/lib/validation/cascade";
@@ -18,6 +20,8 @@ export function SourcesConfigurationSection() {
     setSourceIncluded,
     activeBlueprintIssues,
   } = useWorkspace();
+  const { openManageFiles } = useSessionFilesUi();
+  const manageLinkRef = useRef<HTMLButtonElement>(null);
 
   const sourceOptions = useMemo<ComboboxOption[]>(
     () =>
@@ -51,12 +55,29 @@ export function SourcesConfigurationSection() {
   const rootMissing =
     Boolean(activeBlueprint.sources.rootSourceFileId) && !rootSourceFile;
 
+  function openSourcesManage() {
+    openManageFiles("sources", manageLinkRef.current);
+  }
+
   return (
     <div className="space-y-4">
-      <p className="text-xs text-[var(--color-text-muted)]">
-        Choose the root source file and alias for this blueprint. Additional
-        files can be joined in the Joins section.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="max-w-xl text-xs text-[var(--color-text-muted)]">
+          Choose the root source file and alias for this blueprint. Additional
+          files can be joined in the Joins section.
+        </p>
+        <Button
+          ref={manageLinkRef}
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          onClick={openSourcesManage}
+          title="Open Manage files on the Sources tab"
+        >
+          {hasSourceFiles ? "Upload more…" : "Manage files"}
+        </Button>
+      </div>
 
       {sourceIssues.length > 0 ? (
         <p
@@ -72,7 +93,18 @@ export function SourcesConfigurationSection() {
 
       {!hasSourceFiles ? (
         <div className="rounded-md border border-dashed border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-5 text-center text-sm text-[var(--color-text-muted)]">
-          Upload source CSVs in Session files before configuring sources.
+          <p>Upload source CSVs before configuring this section.</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-3"
+            onClick={(event) =>
+              openManageFiles("sources", event.currentTarget)
+            }
+          >
+            Upload sources
+          </Button>
         </div>
       ) : (
         <>
@@ -148,7 +180,8 @@ export function SourcesConfigurationSection() {
             </p>
             <ul className="divide-y divide-[var(--color-border-subtle)] rounded-md border border-[var(--color-border-subtle)]">
               {sourceFiles.map((file) => {
-                const isRoot = file.id === activeBlueprint.sources.rootSourceFileId;
+                const isRoot =
+                  file.id === activeBlueprint.sources.rootSourceFileId;
                 const isIncluded =
                   activeBlueprint.sources.includedSourceFileIds.includes(
                     file.id,

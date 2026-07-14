@@ -95,26 +95,7 @@ Professional, restrained tool — not a bare form, not a marketing site.
 
 **Avoid:** heavy gradients, glassmorphism, auto-playing transitions, dark/light toggle in v1.
 
-**Layout sketch (current Phase 1):**
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│  migration_id │ client_id │ version   [Clear] [Load] [Export]    │
-├──────────────────────────────────────────────────────────────────┤
-│  Session files (full upload + schema panels) — too tall (see §4.1)│
-├──────────────┬───────────────────────────────────────────────────┤
-│  Blueprints  │  Active blueprint — main viewport                 │
-│  ● BP 1      │  ┌─ Target ─────────────────────────────────────┐ │
-│  ○ BP 2      │  ├─ Sources ───────────────────────────────────┤ │
-│  [+ Add]     │  ├─ Pre-filters ────────────────────────────────┤ │
-│              │  ├─ Joins ──────────────────────────────────────┤ │
-│              │  ├─ Derivations ────────────────────────────────┤ │
-│              │  ├─ Post-filters ───────────────────────────────┤ │
-│              │  └─ Mapping grid ───────────────────────────────┘ │
-└──────────────┴───────────────────────────────────────────────────┘
-```
-
-**Proposed layout after §4.1 (decision locked — side drawer):**
+**Layout sketch (after step 31 — §4.1 strip + drawer):**
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -123,12 +104,14 @@ Professional, restrained tool — not a bare form, not a marketing site.
 │  Session files: 2 sources · 1 target   [Manage files] [Preview]  │
 ├──────────────┬───────────────────────────────────┬───────────────┤
 │  Blueprints  │  Active blueprint — main viewport │  (drawer)     │
-│  …           │  …                                │  Manage /     │
-│              │                                   │  Preview      │
+│  ● BP 1      │  ┌─ Target ─────────────────────┐ │  Manage /     │
+│  ○ BP 2      │  ├─ Sources ────────────────────┤ │  Preview      │
+│  [+ Add]     │  ├─ … blueprints sections … ────┤ │               │
+│              │  └─ Mapping grid ───────────────┘ │               │
 └──────────────┴───────────────────────────────────┴───────────────┘
 ```
 
-Compact strip always visible; **Manage files** and **Preview** open a right-side drawer over the viewport (blueprint sidebar remains).
+Compact strip always visible; **Manage files** (narrow drawer) and **Preview** (wide sheet, step **35**) open over the viewport. §4.1 steps **31–35** shipped; **36** planned.
 
 ---
 
@@ -141,9 +124,10 @@ Regions:
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Global header**       | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
 | **Session files strip** | Compact summary of uploaded sources/targets; **Manage files** + **Preview** open the session-files drawer (§4.1) |
-| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, drag-and-drop (or Up/Down) reorder                          |
-| **Main viewport**       | Per-blueprint configuration (§5)                                                                             |
-| **Session files drawer**| Right-side slide-over for manage / preview (§4.1) — closed by default                                        |
+| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable display names** (step **36**) |
+| **Main viewport**       | Per-blueprint configuration (§5); sections **collapse/expand** (step **36**)                         |
+| **Session files drawer**| Right-side Manage slide-over (~480px) (§4.1) — closed by default                                        |
+| **Preview sheet**       | Wide right sheet for schema inspection (§4.1 / step **35**) — closed by default; separate width from Manage |
 
 
 **Blueprint sidebar rules:**
@@ -151,6 +135,8 @@ Regions:
 - Reorder immediately recalculates 1-based `sequence_order` for every blueprint.
 - Selecting a blueprint loads its slice in the main viewport.
 - Supports use cases C and D (multiple blueprints with different or shared sources).
+- **Display name (planned — step 36):** each blueprint has an editable **label** so users can tell outputs apart (e.g. “Employees export”, “Dept rollup”). Renaming is workspace/session UX; it must not break `sequence_order` or engine assembly unless a dedicated optional field is explicitly added later.
+- **Section collapse (planned — step 36):** Target → Mapping sections in the main viewport can **collapse and expand** so tall blueprints stay scannable.
 
 **Global header — metadata binding:**
 
@@ -164,32 +150,36 @@ Regions:
 
 **Connection paths:** user may set `base_path` and `target_path`; if omitted, default to upload session directory. Backend stores session path; generated config references it.
 
-### 4.1 Session files UX redesign (enhancement — **decided**, not started)
+### 4.1 Session files UX redesign (enhancement — **decided**; strip + Manage + Preview wide sheet + deep links done)
 
 #### Problem
 
 The always-visible **Session files** upload panel (source + target zones, file cards, schema tables) consumes a large share of vertical space (`max-h-[40vh]` today). Blueprint configuration (Target → Mapping) is the primary work surface and feels cramped once multiple files are uploaded.
 
+**Follow-up problem (post–31–34):** Preview currently reuses the same ~480px right rail as Manage. Wide CSVs (dozens–hundreds of columns) make that surface feel like a peek, not an inspection tool — horizontal scrolling in a quarter-width panel is poor UX.
+
 #### Decision
 
-**Chosen approach: Option D — compact strip + right-side drawer**, with separate **Manage files** and **Preview** actions.
+**Chosen approach: Option D — compact strip + right-side surfaces**, with separate **Manage files** and **Preview** actions.
 
 | Option | Status |
 | ------ | ------ |
 | **A. Separate page** | Rejected for Phase 1 — extra routing friction for session-scoped files |
-| **B. Centered modal** | Fallback if drawer proves awkward on small screens; not primary |
+| **B. Centered modal** | Fallback if sheet proves awkward on small screens; not primary |
 | **C. Collapsible panel only** | Rejected — insufficient when many files are open |
-| **D. Side drawer** | **Selected** — strong for long file lists; keeps workspace context |
+| **D. Side surfaces** | **Selected** — Manage = narrow drawer; Preview = **wide right sheet** (see locked prefs) |
 
 #### Locked UX preferences (product + best-practice defaults)
 
 
 | Topic | Decision |
 | ----- | -------- |
-| Surface | Right **drawer** (slide-over), ~min(480px, 100vw), overlay dim optional; Esc / backdrop / Close dismisses |
-| Manage vs Preview | **Two buttons** on the strip — do not merge into one tabbed “god” surface. Manage = edit uploads; Preview = read-only schema |
+| Manage surface | Right **narrow drawer**, ~`min(480px, 100vw)`; Esc / backdrop / Close dismisses |
+| Preview surface | Right **wide sheet** (not the same width as Manage): ~`min(1100px, 92vw)` or ~75–80vw, full height; Esc / backdrop / Close dismisses. On small viewports, use nearly full width (`~95–100vw`) |
+| Manage vs Preview | **Two buttons** on the strip — do not merge into one tabbed “god” surface. Manage = edit uploads; Preview = read-only schema. **Different widths by job** — do not stretch Manage to match Preview |
 | Manage drawer | Tabs **Sources \| Targets**: upload zones, alias edit, remove, target header-only strip warning (§5.2) |
-| Preview drawer | File picker (list) + detail: **sources** = column list **and** sample rows (up to ~5); **targets** = headers only. No edit controls |
+| Preview content | File picker (slim list) + detail: **sources** = columns + sample rows (up to ~5); **targets** = headers only. No edit controls. Show **all** columns (no UI column cap) |
+| Preview scrolling | Table (or table container) **scrolls horizontally** when columns exceed sheet width; vertical scroll for tall content. **Sticky / locked column header row** while the user scrolls the sample rows (and when scrolling a long column list, if applicable) |
 | Empty session | Strip shows primary CTA **Manage files** (“Add source & target CSVs”). **Do not** auto-open the drawer on every load/clear (avoid surprise focus steal) |
 | After Load config | **Do not** auto-open Manage. If imported files have no sample rows, strip shows a quiet hint (e.g. “Re-upload sources for sample preview”) |
 | Deep links | Blueprint **Sources** / **Target** sections may include **Upload more…** / **Manage files** that open the Manage drawer on the matching tab |
@@ -197,18 +187,52 @@ The always-visible **Session files** upload panel (source + target zones, file c
 
 #### Spec (implementers)
 
-1. **Compact session strip** under the header — connection badge, counts / short names (`2 sources · 1 target`), empty + optional post-import hint, actions **Manage files** and **Preview** (Preview disabled or no-op empty state when no files).
-2. **Manage files drawer** — Sources | Targets; upload, alias, remove; scrollable list for many files.
-3. **Preview drawer** — select a file → schema table; sources include sample rows; targets headers only.
-4. Replace / remove the tall always-on Session files panel after this ships.
-5. Focus trap while drawer open; return focus to the strip button that opened it.
+**Shipped (steps 31–34):**
+1. **Compact session strip** — connection badge, counts / short names, empty + optional post-import hint, **Manage files** + **Preview**.
+2. **Manage files drawer** — Sources | Targets; upload, alias, remove; scrollable list.
+3. **Preview** (v1) — select a file → schema table; sources include sample rows; targets headers only; read-only.
+4. Tall always-on Session files panel removed.
+5. Focus trap; return focus to the control that opened the surface.
+6. Deep links from blueprint Sources / Target → Manage on matching tab.
+
+**Planned polish (step 35 — Preview wide sheet) — shipped:**
+7. Split Preview from Manage width — **wide right sheet** sizing per locked prefs.
+8. **Horizontal scrollbar** when columns overflow the sheet.
+9. **Sticky / locked thead** while scrolling sample rows vertically.
+10. Optional later (not blocking): sticky first data column name for extreme widths.
 
 #### Acceptance criteria
 
+**§4.1 core (shipped):**
 - Main layout no longer reserves a tall permanent upload region; viewport height is dominated by blueprint sections.
 - User can upload, rename alias, remove, and preview schemas without leaving the workspace.
 - Existing §5.2 rules still hold (header-only targets, alias suggestion, cascade on delete).
-- Keyboard: drawer traps focus; Esc closes.
+- Keyboard: surface traps focus; Esc closes.
+
+**Preview wide sheet (step 35 — shipped):**
+- Preview uses substantially more width than Manage on desktop (wide sheet, not ~480px rail).
+- Wide files remain usable via horizontal scroll; column headers stay visible while scrolling sample rows down.
+
+### 4.2 Blueprint chrome UX (planned — step 36)
+
+#### Problem
+
+With several blueprints and a long Target → Mapping stack, users struggle to (a) tell blueprints apart when labels are generic (“Blueprint 1”), and (b) scan/focus one section without endless vertical scrolling.
+
+#### Locked UX preferences
+
+
+| Topic | Decision |
+| ----- | -------- |
+| Editable names | User can **rename** a blueprint from the sidebar (inline edit or rename control). Label is required non-empty; uniqueness preferred but not hard-blocked. Persist with session workspace / clone copies the name with a suffix (e.g. “Copy”) |
+| Collapse / expand | Each main-viewport **section** (Target, Sources, Pre-filters, Joins, Derivations, Post-filters, Mapping) supports **collapse and expand**. Collapsed = header (+ optional short summary); expanded = full section body |
+| Default state | Sensible defaults (e.g. first incomplete / active section expanded, or last-used); do not force every section open on every blueprint switch if a remembered state exists |
+| Scope | Collapse state is UI chrome; does not change exported engine JSON |
+
+#### Acceptance criteria (step 36)
+
+- User renames a blueprint and the sidebar (+ active viewport chrome) show the new name immediately; name survives session restore / clone appropriately.
+- User can collapse and expand blueprint sections; collapsed sections free vertical space without losing data.
 
 ---
 
@@ -227,7 +251,7 @@ This is the end-to-end flow a user follows inside the app.
 
 Upload happens at session level; blueprints reference uploaded files.
 
-**UI placement:** After §4.1 is implemented, upload/alias/remove live in the **Manage files drawer**; schema inspection in the **Preview drawer**; the main shell shows only the compact session strip. Until then, the inline Session files panel (step **6**) remains.
+**UI placement:** Upload/alias/remove live in the **Manage files drawer** (opened from the compact session strip — step **31**); schema inspection in the **Preview wide sheet** (step **33**; width polish step **35**); the main shell shows only the compact session strip.
 
 
 | Upload          | Rules                                                                      |
@@ -237,7 +261,7 @@ Upload happens at session level; blueprints reference uploaded files.
 
 
 - Auto-suggest **alias** per source from filename (editable).
-- Show schema preview per file (inline today; **Preview drawer** after §4.1).
+- Show schema preview per file via the **Preview wide sheet** (§4.1 / steps **33**, **35**); Manage cards stay lean (alias / remove / strip warning).
 - Phase 1 connection: **Local File Directory** — parse headers in-browser into a **Column Schema Cache**.
 
 Maps to `connections` + `sources.root_table` / `joins[]` (`file_name`, `alias`, `connection_ref`).
@@ -586,19 +610,27 @@ Numbered checklist ordered for **incremental UI testing** — each step should b
 
 ### UX enhancement (31+)
 
-Session files space (§4.1 — **decided**: compact strip + right drawer; Manage + Preview separate):
+Session files space (§4.1 — compact strip + **Manage** narrow drawer + **Preview** wide sheet; Manage + Preview separate):
 
-- [ ] **31.** Compact **session files strip** — replace tall inline upload panel with summary counts/names + **Manage files** and **Preview** actions (§4.1).
+- [x] **31.** Compact **session files strip** — replace tall inline upload panel with summary counts/names + **Manage files** and **Preview** actions (§4.1).
   *Test:* with 2+ sources and a target, strip stays short; main viewport uses most of the height; empty state CTA visible.
 
-- [ ] **32.** **Manage files** right drawer — Sources | Targets tabs; upload, alias edit, remove, target header-only warning (§4.1, §5.2).
+- [x] **32.** **Manage files** right drawer — Sources | Targets tabs; upload, alias edit, remove, target header-only warning (§4.1, §5.2).
   *Test:* open from strip; upload/remove; aliases update strip and blueprint dropdowns; Esc closes.
 
-- [ ] **33.** **Preview** right drawer — pick a file; sources show columns + sample rows; targets headers only; read-only (§4.1).
+- [x] **33.** **Preview** right drawer — pick a file; sources show columns + sample rows; targets headers only; read-only (§4.1).
   *Test:* Preview from strip; no edit controls; Esc returns focus to Preview button.
 
-- [ ] **34.** Deep links — optional **Upload more…** / **Manage files** from blueprint Sources and Target sections open Manage on the correct tab (§4.1).
+- [x] **34.** Deep links — optional **Upload more…** / **Manage files** from blueprint Sources and Target sections open Manage on the correct tab (§4.1).
   *Test:* from Sources section, open drawer on Sources tab.
+
+- [x] **35.** **Preview wide sheet** — different width from Manage (~`min(1100px, 92vw)` / ~75–80vw); horizontal scroll for overflowing columns; **sticky column headers** while scrolling sample rows (§4.1 planned polish).
+  *Test:* wide CSV preview uses most of the viewport width; scroll sideways for extra columns; scroll down and headers remain visible.
+
+Blueprint chrome (§4.2):
+
+- [ ] **36.** **Blueprint rename + section collapse** — editable blueprint display names in the sidebar; each Target → Mapping section can **collapse / expand** (§4.2).
+  *Test:* rename “Blueprint 1” to a meaningful label and see it in the sidebar; collapse unused sections so the active one dominates the viewport.
 ### Acceptance (19–30)
 
 Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:
