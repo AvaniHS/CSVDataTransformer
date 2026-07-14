@@ -24,6 +24,7 @@ import {
   cloneBlueprintLabel,
   createBlueprint,
   reindexBlueprintSequence,
+  renameBlueprintInList,
 } from "@/lib/blueprints";
 import type { Blueprint } from "@/lib/blueprints";
 import {
@@ -79,6 +80,7 @@ type WorkspaceContextValue = {
   selectBlueprint: (id: string) => void;
   addBlueprint: () => void;
   cloneBlueprint: (id: string) => void;
+  renameBlueprint: (id: string, label: string) => void;
   deleteBlueprint: (id: string) => void;
   moveBlueprintUp: (id: string) => void;
   moveBlueprintDown: (id: string) => void;
@@ -267,6 +269,10 @@ export function WorkspaceProvider({
       setActiveBlueprintId(duplicate.id);
       return reindexed;
     });
+  }, []);
+
+  const renameBlueprint = useCallback((id: string, label: string) => {
+    setBlueprints((current) => renameBlueprintInList(current, id, label));
   }, []);
 
   const deleteBlueprint = useCallback((id: string) => {
@@ -820,6 +826,7 @@ export function WorkspaceProvider({
       selectBlueprint,
       addBlueprint,
       cloneBlueprint,
+      renameBlueprint,
       deleteBlueprint,
       moveBlueprintUp,
       moveBlueprintDown,
@@ -879,6 +886,7 @@ export function WorkspaceProvider({
       selectBlueprint,
       addBlueprint,
       cloneBlueprint,
+      renameBlueprint,
       deleteBlueprint,
       moveBlueprintUp,
       moveBlueprintDown,

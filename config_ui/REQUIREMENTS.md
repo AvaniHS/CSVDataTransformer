@@ -135,8 +135,8 @@ Regions:
 - Reorder immediately recalculates 1-based `sequence_order` for every blueprint.
 - Selecting a blueprint loads its slice in the main viewport.
 - Supports use cases C and D (multiple blueprints with different or shared sources).
-- **Display name (planned — step 36):** each blueprint has an editable **label** so users can tell outputs apart (e.g. “Employees export”, “Dept rollup”). Renaming is workspace/session UX; it must not break `sequence_order` or engine assembly unless a dedicated optional field is explicitly added later.
-- **Section collapse (planned — step 36):** Target → Mapping sections in the main viewport can **collapse and expand** so tall blueprints stay scannable.
+- **Display name (step 36):** each blueprint has an editable **label** so users can tell outputs apart (e.g. “Employees export”, “Dept rollup”). Renaming is workspace/session UX; export maps label → engine `comment` (import hydrates back). Does not change `sequence_order`.
+- **Section collapse (step 36):** Target → Mapping sections in the main viewport can **collapse and expand** so tall blueprints stay scannable.
 
 **Global header — metadata binding:**
 
@@ -213,7 +213,7 @@ The always-visible **Session files** upload panel (source + target zones, file c
 - Preview uses substantially more width than Manage on desktop (wide sheet, not ~480px rail).
 - Wide files remain usable via horizontal scroll; column headers stay visible while scrolling sample rows down.
 
-### 4.2 Blueprint chrome UX (planned — step 36)
+### 4.2 Blueprint chrome UX (enhancement — **decided**; step **36**)
 
 #### Problem
 
@@ -229,7 +229,7 @@ With several blueprints and a long Target → Mapping stack, users struggle to (
 | Default state | Sensible defaults (e.g. first incomplete / active section expanded, or last-used); do not force every section open on every blueprint switch if a remembered state exists |
 | Scope | Collapse state is UI chrome; does not change exported engine JSON |
 
-#### Acceptance criteria (step 36)
+#### Acceptance criteria (step 36 — shipped)
 
 - User renames a blueprint and the sidebar (+ active viewport chrome) show the new name immediately; name survives session restore / clone appropriately.
 - User can collapse and expand blueprint sections; collapsed sections free vertical space without losing data.
@@ -629,7 +629,7 @@ Session files space (§4.1 — compact strip + **Manage** narrow drawer + **Prev
 
 Blueprint chrome (§4.2):
 
-- [ ] **36.** **Blueprint rename + section collapse** — editable blueprint display names in the sidebar; each Target → Mapping section can **collapse / expand** (§4.2).
+- [x] **36.** **Blueprint rename + section collapse** — editable blueprint display names in the sidebar; each Target → Mapping section can **collapse / expand** (§4.2).
   *Test:* rename “Blueprint 1” to a meaningful label and see it in the sidebar; collapse unused sections so the active one dominates the viewport.
 ### Acceptance (19–30)
 

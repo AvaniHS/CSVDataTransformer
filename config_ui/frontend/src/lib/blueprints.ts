@@ -68,3 +68,28 @@ export function cloneBlueprintLabel(label: string): string {
   }
   return `${label}${copySuffix}`;
 }
+
+/** Normalize a user-edited blueprint display name (non-empty). */
+export function normalizeBlueprintLabel(
+  label: string,
+  fallback = "Blueprint",
+): string {
+  const trimmed = label.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+export function renameBlueprintInList(
+  blueprints: Blueprint[],
+  id: string,
+  label: string,
+): Blueprint[] {
+  return blueprints.map((blueprint) => {
+    if (blueprint.id !== id) {
+      return blueprint;
+    }
+    return {
+      ...blueprint,
+      label: normalizeBlueprintLabel(label, blueprint.label),
+    };
+  });
+}
