@@ -95,11 +95,13 @@ Professional, restrained tool — not a bare form, not a marketing site.
 
 **Avoid:** heavy gradients, glassmorphism, auto-playing transitions, dark/light toggle in v1.
 
-**Layout sketch:**
+**Layout sketch (current Phase 1):**
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │  migration_id │ client_id │ version   [Clear] [Load] [Export]    │
+├──────────────────────────────────────────────────────────────────┤
+│  Session files (full upload + schema panels) — too tall (see §4.1)│
 ├──────────────┬───────────────────────────────────────────────────┤
 │  Blueprints  │  Active blueprint — main viewport                 │
 │  ● BP 1      │  ┌─ Target ─────────────────────────────────────┐ │
@@ -112,18 +114,36 @@ Professional, restrained tool — not a bare form, not a marketing site.
 └──────────────┴───────────────────────────────────────────────────┘
 ```
 
+**Proposed layout after §4.1 (decision locked — side drawer):**
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  migration_id │ client_id │ version   [Clear] [Load] [Export]    │
+├──────────────────────────────────────────────────────────────────┤
+│  Session files: 2 sources · 1 target   [Manage files] [Preview]  │
+├──────────────┬───────────────────────────────────┬───────────────┤
+│  Blueprints  │  Active blueprint — main viewport │  (drawer)     │
+│  …           │  …                                │  Manage /     │
+│              │                                   │  Preview      │
+└──────────────┴───────────────────────────────────┴───────────────┘
+```
+
+Compact strip always visible; **Manage files** and **Preview** open a right-side drawer over the viewport (blueprint sidebar remains).
+
 ---
 
 ## 4. Application layout
 
-Three regions work together:
+Regions:
 
 
-| Region                | Role                                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Global header**     | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
-| **Blueprint sidebar** | Ordered list of blueprints — add, clone, delete, drag-and-drop (or Up/Down) reorder                        |
-| **Main viewport**     | Per-blueprint configuration (§5)                                                                           |
+| Region                  | Role                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Global header**       | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
+| **Session files strip** | Compact summary of uploaded sources/targets; **Manage files** + **Preview** open the session-files drawer (§4.1) |
+| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, drag-and-drop (or Up/Down) reorder                          |
+| **Main viewport**       | Per-blueprint configuration (§5)                                                                             |
+| **Session files drawer**| Right-side slide-over for manage / preview (§4.1) — closed by default                                        |
 
 
 **Blueprint sidebar rules:**
@@ -144,6 +164,52 @@ Three regions work together:
 
 **Connection paths:** user may set `base_path` and `target_path`; if omitted, default to upload session directory. Backend stores session path; generated config references it.
 
+### 4.1 Session files UX redesign (enhancement — **decided**, not started)
+
+#### Problem
+
+The always-visible **Session files** upload panel (source + target zones, file cards, schema tables) consumes a large share of vertical space (`max-h-[40vh]` today). Blueprint configuration (Target → Mapping) is the primary work surface and feels cramped once multiple files are uploaded.
+
+#### Decision
+
+**Chosen approach: Option D — compact strip + right-side drawer**, with separate **Manage files** and **Preview** actions.
+
+| Option | Status |
+| ------ | ------ |
+| **A. Separate page** | Rejected for Phase 1 — extra routing friction for session-scoped files |
+| **B. Centered modal** | Fallback if drawer proves awkward on small screens; not primary |
+| **C. Collapsible panel only** | Rejected — insufficient when many files are open |
+| **D. Side drawer** | **Selected** — strong for long file lists; keeps workspace context |
+
+#### Locked UX preferences (product + best-practice defaults)
+
+
+| Topic | Decision |
+| ----- | -------- |
+| Surface | Right **drawer** (slide-over), ~min(480px, 100vw), overlay dim optional; Esc / backdrop / Close dismisses |
+| Manage vs Preview | **Two buttons** on the strip — do not merge into one tabbed “god” surface. Manage = edit uploads; Preview = read-only schema |
+| Manage drawer | Tabs **Sources \| Targets**: upload zones, alias edit, remove, target header-only strip warning (§5.2) |
+| Preview drawer | File picker (list) + detail: **sources** = column list **and** sample rows (up to ~5); **targets** = headers only. No edit controls |
+| Empty session | Strip shows primary CTA **Manage files** (“Add source & target CSVs”). **Do not** auto-open the drawer on every load/clear (avoid surprise focus steal) |
+| After Load config | **Do not** auto-open Manage. If imported files have no sample rows, strip shows a quiet hint (e.g. “Re-upload sources for sample preview”) |
+| Deep links | Blueprint **Sources** / **Target** sections may include **Upload more…** / **Manage files** that open the Manage drawer on the matching tab |
+| Persistence | Session-scoped uploads via existing APIs; no engine JSON shape change |
+
+#### Spec (implementers)
+
+1. **Compact session strip** under the header — connection badge, counts / short names (`2 sources · 1 target`), empty + optional post-import hint, actions **Manage files** and **Preview** (Preview disabled or no-op empty state when no files).
+2. **Manage files drawer** — Sources | Targets; upload, alias, remove; scrollable list for many files.
+3. **Preview drawer** — select a file → schema table; sources include sample rows; targets headers only.
+4. Replace / remove the tall always-on Session files panel after this ships.
+5. Focus trap while drawer open; return focus to the strip button that opened it.
+
+#### Acceptance criteria
+
+- Main layout no longer reserves a tall permanent upload region; viewport height is dominated by blueprint sections.
+- User can upload, rename alias, remove, and preview schemas without leaving the workspace.
+- Existing §5.2 rules still hold (header-only targets, alias suggestion, cascade on delete).
+- Keyboard: drawer traps focus; Esc closes.
+
 ---
 
 ## 5. User workflow
@@ -161,6 +227,8 @@ This is the end-to-end flow a user follows inside the app.
 
 Upload happens at session level; blueprints reference uploaded files.
 
+**UI placement:** After §4.1 is implemented, upload/alias/remove live in the **Manage files drawer**; schema inspection in the **Preview drawer**; the main shell shows only the compact session strip. Until then, the inline Session files panel (step **6**) remains.
+
 
 | Upload          | Rules                                                                      |
 | --------------- | -------------------------------------------------------------------------- |
@@ -169,7 +237,7 @@ Upload happens at session level; blueprints reference uploaded files.
 
 
 - Auto-suggest **alias** per source from filename (editable).
-- Show schema preview per file.
+- Show schema preview per file (inline today; **Preview drawer** after §4.1).
 - Phase 1 connection: **Local File Directory** — parse headers in-browser into a **Column Schema Cache**.
 
 Maps to `connections` + `sources.root_table` / `joins[]` (`file_name`, `alias`, `connection_ref`).
@@ -515,19 +583,35 @@ Numbered checklist ordered for **incremental UI testing** — each step should b
 
 - [x] **18a.** **Clear session** — header button confirms, deletes BE session, resets workspace, starts a new session (§5.5, §8).
   *Test:* edit metadata / upload files → Clear session → confirm → defaults restored; reload does not bring back old session.
+
+### UX enhancement (31+)
+
+Session files space (§4.1 — **decided**: compact strip + right drawer; Manage + Preview separate):
+
+- [ ] **31.** Compact **session files strip** — replace tall inline upload panel with summary counts/names + **Manage files** and **Preview** actions (§4.1).
+  *Test:* with 2+ sources and a target, strip stays short; main viewport uses most of the height; empty state CTA visible.
+
+- [ ] **32.** **Manage files** right drawer — Sources | Targets tabs; upload, alias edit, remove, target header-only warning (§4.1, §5.2).
+  *Test:* open from strip; upload/remove; aliases update strip and blueprint dropdowns; Esc closes.
+
+- [ ] **33.** **Preview** right drawer — pick a file; sources show columns + sample rows; targets headers only; read-only (§4.1).
+  *Test:* Preview from strip; no edit controls; Esc returns focus to Preview button.
+
+- [ ] **34.** Deep links — optional **Upload more…** / **Manage files** from blueprint Sources and Target sections open Manage on the correct tab (§4.1).
+  *Test:* from Sources section, open drawer on Sources tab.
 ### Acceptance (19–30)
 
-Run after the implementation step that enables each scenario:
+Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:
 
-- [ ] **19.** Use case **A** — 1 source, 1 target → valid downloadable JSON (after step **17**).
-- [ ] **20.** Use case **B** — join with compound ON conditions (AND/OR groups), 1 target (after steps **10**, **13**, **17**).
-- [ ] **21.** Use case **C** — 2+ blueprints, different sources (after steps **5**, **8**, **17**).
-- [ ] **22.** Use case **D** — 2+ blueprints, same source, different mappings (after steps **5**, **8**, **13**, **17**).
-- [ ] **23.** Target CSV data rows stripped with warning (verify at step **6**).
-- [ ] **24.** Loaded config round-trips through edit flow (after step **18**).
-- [ ] **25.** G0 passes on exported JSON for all supported scenarios (after step **17**).
-- [ ] **26.** FE has zero dependency on `csv_data_transformer` Python package.
-- [ ] **27.** UI matches §3.4 — professional, restrained, not plain defaults (review from step **2** onward).
-- [ ] **28.** User sees validation feedback without hunting for errors (after steps **14**, **17**).
-- [ ] **29.** Available column context visible during filter/join/derive/map steps (after steps **9–13**).
-- [ ] **30.** Every dropdown is searchable (verify from step **3** onward).
+- [x] **19.** Use case **A** — 1 source, 1 target → valid downloadable JSON (after step **17**).
+- [x] **20.** Use case **B** — join with compound ON conditions (AND/OR groups), 1 target (after steps **10**, **13**, **17**).
+- [x] **21.** Use case **C** — 2+ blueprints, different sources (after steps **5**, **8**, **17**).
+- [x] **22.** Use case **D** — 2+ blueprints, same source, different mappings (after steps **5**, **8**, **13**, **17**).
+- [x] **23.** Target CSV data rows stripped with warning (verify at step **6**).
+- [x] **24.** Loaded config round-trips through edit flow (after step **18**).
+- [x] **25.** G0 passes on exported JSON for all supported scenarios (after step **17**).
+- [x] **26.** FE has zero dependency on `csv_data_transformer` Python package.
+- [x] **27.** UI matches §3.4 — professional, restrained, not plain defaults (review from step **2** onward).
+- [x] **28.** User sees validation feedback without hunting for errors (after steps **14**, **17**).
+- [x] **29.** Available column context visible during filter/join/derive/map steps (after steps **9–13**).
+- [x] **30.** Every dropdown is searchable (verify from step **3** onward).
