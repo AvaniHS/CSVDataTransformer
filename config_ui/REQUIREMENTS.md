@@ -124,8 +124,8 @@ Regions:
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Global header**       | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
 | **Session files strip** | Compact summary of uploaded sources/targets; **Manage files** + **Preview** open the session-files drawer (§4.1) |
-| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable display names** (step **36**) |
-| **Main viewport**       | Per-blueprint configuration (§5); sections **collapse/expand** (step **36**)                         |
+| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable names**; **collapsible rail** for a wider config viewport (steps **36–37**) |
+| **Main viewport**       | Per-blueprint configuration (§5); sections **collapse/expand** (step **36**)                                                                                    |
 | **Session files drawer**| Right-side Manage slide-over (~480px) (§4.1) — closed by default                                        |
 | **Preview sheet**       | Wide right sheet for schema inspection (§4.1 / step **35**) — closed by default; separate width from Manage |
 
@@ -137,6 +137,7 @@ Regions:
 - Supports use cases C and D (multiple blueprints with different or shared sources).
 - **Display name (step 36):** each blueprint has an editable **label** so users can tell outputs apart (e.g. “Employees export”, “Dept rollup”). Renaming is workspace/session UX; export maps label → engine `comment` (import hydrates back). Does not change `sequence_order`.
 - **Section collapse (step 36):** Target → Mapping sections in the main viewport can **collapse and expand** so tall blueprints stay scannable.
+- **Sidebar collapse (step 37):** the entire Blueprints left navigator can **collapse to a thin rail** so the configuration viewport uses more horizontal space; expand restores the full list. Preference is UI chrome (e.g. `sessionStorage`); does not change exported engine JSON.
 
 **Global header — metadata binding:**
 
@@ -213,11 +214,11 @@ The always-visible **Session files** upload panel (source + target zones, file c
 - Preview uses substantially more width than Manage on desktop (wide sheet, not ~480px rail).
 - Wide files remain usable via horizontal scroll; column headers stay visible while scrolling sample rows down.
 
-### 4.2 Blueprint chrome UX (enhancement — **decided**; step **36**)
+### 4.2 Blueprint chrome UX (enhancement — **decided**; steps **36–37**)
 
 #### Problem
 
-With several blueprints and a long Target → Mapping stack, users struggle to (a) tell blueprints apart when labels are generic (“Blueprint 1”), and (b) scan/focus one section without endless vertical scrolling.
+With several blueprints and a long Target → Mapping stack, users struggle to (a) tell blueprints apart when labels are generic (“Blueprint 1”), (b) scan/focus one section without endless vertical scrolling, and (c) keep enough **horizontal** width for mapping grids and wide pickers while the left navigator is always open.
 
 #### Locked UX preferences
 
@@ -225,14 +226,19 @@ With several blueprints and a long Target → Mapping stack, users struggle to (
 | Topic | Decision |
 | ----- | -------- |
 | Editable names | User can **rename** a blueprint from the sidebar (inline edit or rename control). Label is required non-empty; uniqueness preferred but not hard-blocked. Persist with session workspace / clone copies the name with a suffix (e.g. “Copy”) |
-| Collapse / expand | Each main-viewport **section** (Target, Sources, Pre-filters, Joins, Derivations, Post-filters, Mapping) supports **collapse and expand**. Collapsed = header (+ optional short summary); expanded = full section body |
-| Default state | Sensible defaults (e.g. first incomplete / active section expanded, or last-used); do not force every section open on every blueprint switch if a remembered state exists |
-| Scope | Collapse state is UI chrome; does not change exported engine JSON |
+| Section collapse / expand | Each main-viewport **section** (Target, Sources, Pre-filters, Joins, Derivations, Post-filters, Mapping) supports **collapse and expand**. Collapsed = header (+ optional short summary); expanded = full section body |
+| Sidebar collapse | Entire Blueprints left navigator collapses to a **thin rail** (~icon + active label hint) so the config viewport widens; one control expands it again |
+| Default state | Sections: sensible defaults (missing → expanded). Sidebar: expanded by default; remember last collapse choice in UI chrome (`sessionStorage`) |
+| Scope | Collapse / rename chrome does not change exported engine JSON beyond existing label → `comment` mapping |
 
 #### Acceptance criteria (step 36 — shipped)
 
 - User renames a blueprint and the sidebar (+ active viewport chrome) show the new name immediately; name survives session restore / clone appropriately.
 - User can collapse and expand blueprint sections; collapsed sections free vertical space without losing data.
+
+#### Acceptance criteria (step 37 — shipped)
+
+- User can hide the Blueprints sidebar to free horizontal space for configuration, then restore it from the collapsed rail.
 
 ---
 
@@ -631,6 +637,9 @@ Blueprint chrome (§4.2):
 
 - [x] **36.** **Blueprint rename + section collapse** — editable blueprint display names in the sidebar; each Target → Mapping section can **collapse / expand** (§4.2).
   *Test:* rename “Blueprint 1” to a meaningful label and see it in the sidebar; collapse unused sections so the active one dominates the viewport.
+
+- [x] **37.** **Collapse Blueprints sidebar** — hide the left navigator to a thin expand rail so the configuration viewport gets more width (§4.2).
+  *Test:* click collapse on the Blueprints header → rail appears; configuration area widens; expand restores the full list.
 ### Acceptance (19–30)
 
 Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:

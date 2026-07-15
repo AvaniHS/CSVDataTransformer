@@ -3,6 +3,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Trash2,
@@ -13,6 +15,28 @@ import { Input } from "@/components/ui/input";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
+const SIDEBAR_COLLAPSED_KEY = "config_ui_blueprint_sidebar_collapsed";
+
+function readCollapsedPreference(): boolean {
+  try {
+    return sessionStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeCollapsedPreference(collapsed: boolean) {
+  try {
+    sessionStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+  } catch {
+    // Ignore quota / private-mode failures — preference is UX-only.
+  }
+}
+
+/**
+ * Left blueprint navigator. Can collapse to a thin rail so the config
+ * viewport gets more horizontal space.
+ */
 export function BlueprintSidebar() {
   const {
     blueprints,
@@ -27,9 +51,15 @@ export function BlueprintSidebar() {
   } = useWorkspace();
 
   const canDelete = blueprints.length > 1;
+  const [collapsed, setCollapsed] = useState(readCollapsedPreference);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
+
+  const activeBlueprint =
+    blueprints.find((blueprint) => blueprint.id === activeBlueprintId) ??
+    blueprints[0];
 
   useEffect(() => {
     if (editingId) {
@@ -37,6 +67,14 @@ export function BlueprintSidebar() {
       renameInputRef.current?.select();
     }
   }, [editingId]);
+
+  function setSidebarCollapsed(next: boolean) {
+    setCollapsed(next);
+    writeCollapsedPreference(next);
+    if (next) {
+      setEditingId(null);
+    }
+  }
 
   function beginRename(id: string, label: string) {
     setEditingId(id);
@@ -55,18 +93,73 @@ export function BlueprintSidebar() {
     setEditingId(null);
   }
 
+  if (collapsed) {
+    return (
+      <aside
+        className="flex w-11 shrink-0 flex-col items-center border-r border-[var(--color-border-subtle)] bg-[var(--color-surface)] py-2"
+        aria-label="Blueprints (collapsed)"
+      >
+        <Button
+          ref={expandButtonRef}
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-9 w-9 p-0"
+          onClick={() => setSidebarCollapsed(false)}
+          aria-expanded={false}
+          aria-controls="blueprint-sidebar-panel"
+          title="Show blueprints sidebar"
+          aria-label="Show blueprints sidebar"
+        >
+          <PanelLeftOpen className="size-4" aria-hidden />
+        </Button>
+        <p
+          className="mt-3 max-h-40 overflow-hidden text-[10px] font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]"
+          style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
+          title={
+            activeBlueprint
+              ? `${activeBlueprint.label} (#${activeBlueprint.sequenceOrder})`
+              : undefined
+          }
+        >
+          {activeBlueprint?.label ?? "Blueprints"}
+        </p>
+        <span className="mt-auto pb-1 text-[10px] text-[var(--color-text-subtle)]">
+          {blueprints.length}
+        </span>
+      </aside>
+    );
+  }
+
   return (
     <aside
+      id="blueprint-sidebar-panel"
       className="flex w-64 shrink-0 flex-col border-r border-[var(--color-border-subtle)] bg-[var(--color-surface)]"
       aria-label="Blueprints"
     >
-      <div className="border-b border-[var(--color-border-subtle)] px-3 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] px-3 py-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
           Blueprints
         </h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 w-8 shrink-0 p-0"
+          onClick={() => setSidebarCollapsed(true)}
+          aria-expanded={true}
+          aria-controls="blueprint-sidebar-panel"
+          title="Hide blueprints sidebar — more space for configuration"
+          aria-label="Hide blueprints sidebar"
+        >
+          <PanelLeftClose className="size-4" aria-hidden />
+        </Button>
       </div>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto p-2" aria-label="Blueprint list">
+      <nav
+        className="flex-1 space-y-1 overflow-y-auto p-2"
+        aria-label="Blueprint list"
+      >
         {blueprints.map((blueprint, index) => {
           const isActive = blueprint.id === activeBlueprintId;
           const isFirst = index === 0;
