@@ -4,9 +4,16 @@ import {
   derivationTokenOptions,
 } from "@/lib/derivations/scope";
 import {
+  hasMergeKey,
+  MERGE_KEY_REQUIRED_MESSAGE,
+} from "@/lib/joins/conditions";
+import {
+  findUnavailablePreJoinKeyRefs,
+  joinLeftOperandOptions,
+} from "@/lib/preJoinKeys/joinOperands";
+import {
   columnOptionsForScopes,
   resolveSourceFile,
-  upstreamScopesForJoin,
 } from "@/lib/joins/scope";
 import { qualifiedColumnOptions, targetColumnOptions } from "@/lib/filters/options";
 import { mappingHasError } from "@/lib/mappings";
@@ -240,6 +247,45 @@ function scanBlueprint(
     );
   }
 
+  const seenPreJoinNames = new Set<string>();
+  (blueprint.preJoinKeys ?? []).forEach((key) => {
+    const name = key.outputName.trim();
+    if (!name) {
+      issues.push(
+        issue(
+          blueprint,
+          "pre-join-keys",
+          key.id,
+          "Pre-join key output name is required",
+        ),
+      );
+    } else {
+      const lower = name.toLowerCase();
+      if (seenPreJoinNames.has(lower)) {
+        issues.push(
+          issue(
+            blueprint,
+            "pre-join-keys",
+            key.id,
+            `Duplicate pre-join key name ${name}`,
+          ),
+        );
+      }
+      seenPreJoinNames.add(lower);
+    }
+
+    if (key.mode === "advanced" && !key.advancedExpression.trim()) {
+      issues.push(
+        issue(
+          blueprint,
+          "pre-join-keys",
+          key.id,
+          "Pre-join key advanced expression is empty",
+        ),
+      );
+    }
+  });
+
   blueprint.joins.forEach((join, joinIndex) => {
     const file = resolveSourceFile(sourceFiles, join.sourceFileId);
     if (!join.sourceFileId || !file) {
@@ -259,11 +305,16 @@ function scanBlueprint(
       issues.push(
         issue(blueprint, "joins", join.id, "Join requires at least one ON condition"),
       );
+    } else if (!hasMergeKey(join.conditions)) {
+      issues.push(
+        issue(blueprint, "joins", join.id, MERGE_KEY_REQUIRED_MESSAGE),
+      );
     }
 
-    const leftScopes = upstreamScopesForJoin(blueprint, joinIndex);
     const leftColumns = columnSet(
-      columnOptionsForScopes(leftScopes, sourceFiles).map((o) => o.value),
+      joinLeftOperandOptions(blueprint, sourceFiles, joinIndex).map(
+        (option) => option.value,
+      ),
     );
     const rightColumns = columnSet(
       file && join.alias.trim()
@@ -273,6 +324,22 @@ function scanBlueprint(
           ).map((o) => o.value)
         : [],
     );
+
+    const unavailableKeys = findUnavailablePreJoinKeyRefs(
+      blueprint,
+      joinIndex,
+      join.conditions,
+    );
+    for (const ref of unavailableKeys) {
+      issues.push(
+        issue(
+          blueprint,
+          "joins",
+          join.id,
+          `Pre-join key ${ref} is not available for this join (define it before join ${joinIndex + 1})`,
+        ),
+      );
+    }
 
     scanFilterNodes(
       join.conditions,

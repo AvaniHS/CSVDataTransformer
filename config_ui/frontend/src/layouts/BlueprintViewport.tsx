@@ -8,6 +8,7 @@ import { DerivationsSection } from "@/features/derivations/DerivationsSection";
 import { JoinsSection } from "@/features/joins/JoinsSection";
 import { MappingGridSection } from "@/features/mappings/MappingGridSection";
 import { PostFiltersSection } from "@/features/post-filters/PostFiltersSection";
+import { PreJoinKeysSection } from "@/features/pre-join-keys/PreJoinKeysSection";
 import { PreFiltersSection } from "@/features/pre-filters/PreFiltersSection";
 import { SourcesConfigurationSection } from "@/features/sources/SourcesConfigurationSection";
 import { TargetConfigurationSection } from "@/features/target/TargetConfigurationSection";
@@ -18,6 +19,7 @@ import {
   resolveActiveStep,
 } from "@/lib/blueprintSteps";
 import { BlueprintStepNavigator } from "@/layouts/BlueprintStepNavigator";
+import type { PreJoinKeyRecipeId } from "@/lib/preJoinKeys/recipes";
 import {
   VIEWPORT_SECTIONS,
   type ViewportSectionId,
@@ -27,7 +29,13 @@ type BlueprintViewportProps = {
   activeBlueprint: Blueprint;
 };
 
-function sectionChildren(sectionId: ViewportSectionId) {
+type SectionExtras = {
+  pendingPreJoinRecipe: PreJoinKeyRecipeId | null;
+  onRequestPreJoinKeyRecipe: () => void;
+  onConsumePreJoinRecipe: () => void;
+};
+
+function sectionChildren(sectionId: ViewportSectionId, extras: SectionExtras) {
   if (sectionId === "target") {
     return <TargetConfigurationSection />;
   }
@@ -37,8 +45,20 @@ function sectionChildren(sectionId: ViewportSectionId) {
   if (sectionId === "pre-filters") {
     return <PreFiltersSection />;
   }
+  if (sectionId === "pre-join-keys") {
+    return (
+      <PreJoinKeysSection
+        pendingRecipeId={extras.pendingPreJoinRecipe}
+        onPendingRecipeConsumed={extras.onConsumePreJoinRecipe}
+      />
+    );
+  }
   if (sectionId === "joins") {
-    return <JoinsSection />;
+    return (
+      <JoinsSection
+        onRequestPreJoinKeyRecipe={extras.onRequestPreJoinKeyRecipe}
+      />
+    );
   }
   if (sectionId === "derivations") {
     return <DerivationsSection />;
@@ -61,6 +81,8 @@ export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
   const [stepByBlueprint, setStepByBlueprint] = useState<
     Record<string, ViewportSectionId>
   >({});
+  const [pendingPreJoinRecipe, setPendingPreJoinRecipe] =
+    useState<PreJoinKeyRecipeId | null>(null);
 
   const preferredStep = stepByBlueprint[activeBlueprint.id];
   const currentStepId = useMemo(
@@ -103,6 +125,11 @@ export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
       [activeBlueprint.id]: stepId,
     }));
   }
+
+  const requestPreJoinKeyRecipe = () => {
+    setPendingPreJoinRecipe("null_zero_default");
+    selectStep("pre-join-keys");
+  };
 
   return (
     <main
@@ -201,7 +228,11 @@ export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
                 </p>
               </header>
               <div className="px-4 py-4 text-sm text-[var(--color-text-muted)]">
-                {sectionChildren(currentStepId)}
+                {sectionChildren(currentStepId, {
+                  pendingPreJoinRecipe,
+                  onRequestPreJoinKeyRecipe: requestPreJoinKeyRecipe,
+                  onConsumePreJoinRecipe: () => setPendingPreJoinRecipe(null),
+                })}
               </div>
             </section>
           </div>

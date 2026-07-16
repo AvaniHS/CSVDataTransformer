@@ -1,15 +1,20 @@
 import { useMemo, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { JoinModal } from "@/features/joins/JoinModal";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { hasMergeKey, summarizeJoinConditions } from "@/lib/joins/conditions";
 import { resolveSourceFile } from "@/lib/joins/scope";
 import { entityHasError } from "@/lib/validation/cascade";
 import { cn } from "@/lib/utils";
 import type { BlueprintJoin } from "@/types/joins";
 
-export function JoinsSection() {
+export function JoinsSection({
+  onRequestPreJoinKeyRecipe,
+}: {
+  onRequestPreJoinKeyRecipe?: () => void;
+} = {}) {
   const {
     activeBlueprint,
     sourceFiles,
@@ -62,8 +67,14 @@ export function JoinsSection() {
   return (
     <div className="space-y-4">
       <p className="text-xs text-[var(--color-text-muted)]">
-        Joins are applied sequentially. Each join merges one secondary source
-        into the working dataset using compound ON conditions.
+        Joins are applied sequentially. Match columns can use upstream columns
+        and Pre-join key outputs (e.g.{" "}
+        <code className="font-mono">c.effective_venture_id</code>). For
+        CASE-like keys, build them in{" "}
+        <strong className="font-medium text-[var(--color-text)]">
+          Pre-join keys
+        </strong>
+        , then join on the computed column.
       </p>
 
       {!hasRootSource ? (
@@ -81,7 +92,9 @@ export function JoinsSection() {
             <ol className="space-y-2">
               {activeBlueprint.joins.map((join, index) => {
                 const file = resolveSourceFile(sourceFiles, join.sourceFileId);
-                const conditionCount = join.conditions.length;
+                const onSummary = summarizeJoinConditions(join.conditions);
+                const mergeKeyMissing =
+                  join.conditions.length > 0 && !hasMergeKey(join.conditions);
                 const hasError = entityHasError(activeBlueprintIssues, join.id);
 
                 return (
@@ -89,21 +102,36 @@ export function JoinsSection() {
                     key={join.id}
                     className={cn(
                       "flex flex-wrap items-center gap-3 rounded-md border px-4 py-3",
-                      hasError
+                      hasError || mergeKeyMissing
                         ? "border-[var(--color-error)]/40 bg-[var(--color-error-bg)]/60"
                         : "border-[var(--color-border-subtle)] bg-[var(--color-surface)]",
                     )}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-[var(--color-text)]">
-                        Join {index + 1}: {join.joinType} ·{" "}
-                        {file?.fileName ?? "Unknown file"}
-                        {hasError ? " · needs fix" : ""}
+                      <p className="flex items-center gap-1.5 text-sm font-medium text-[var(--color-text)]">
+                        {mergeKeyMissing ? (
+                          <AlertTriangle
+                            className="size-4 shrink-0 text-[var(--color-error)]"
+                            aria-hidden
+                          />
+                        ) : null}
+                        <span>
+                          Join {index + 1}: {join.joinType} ·{" "}
+                          {file?.fileName ?? "Unknown file"}
+                          {hasError ? " · needs fix" : ""}
+                        </span>
                       </p>
                       <p className="mt-0.5 text-xs text-[var(--color-text-subtle)]">
-                        alias {join.alias || "—"} · {conditionCount} top-level
-                        ON condition{conditionCount === 1 ? "" : "s"}
+                        alias {join.alias || "—"}
                       </p>
+                      <p className="mt-1 break-words font-mono text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+                        ON {onSummary}
+                      </p>
+                      {mergeKeyMissing ? (
+                        <p className="mt-1 text-xs text-[var(--color-error)]">
+                          Missing column-to-column merge key.
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex gap-1">
                       <Button
@@ -158,6 +186,11 @@ export function JoinsSection() {
           setEditingJoin(null);
         }}
         onSave={handleSave}
+        onRequestPreJoinKeyRecipe={() => {
+          setModalOpen(false);
+          setEditingJoin(null);
+          onRequestPreJoinKeyRecipe?.();
+        }}
       />
     </div>
   );

@@ -4,6 +4,7 @@ export type ValidationSection =
   | "sources"
   | "joins"
   | "pre-filters"
+  | "pre-join-keys"
   | "derivations"
   | "post-filters"
   | "mapping"

@@ -13,6 +13,7 @@ import type { UploadedSourceFile } from "@/types/files";
 import { createFilterPredicate } from "@/types/filters";
 import { createBlueprintJoin } from "@/types/joins";
 import { createBlueprintMapping } from "@/types/mappings";
+import { createBlueprintPreJoinKey } from "@/types/preJoinKeys";
 import { DEFAULT_SESSION_METADATA } from "@/types/session";
 import { withRootSourceFile } from "@/types/sources";
 import { createTargetColumn } from "@/types/target";
@@ -182,5 +183,74 @@ describe("compileWorkspaceToEngineConfig", () => {
         },
       ],
     });
+  });
+
+  it("emits provisional pre_join_derivations separate from join ON and derivations", () => {
+    const customers = mockSource("src-c", "customers.csv", [
+      "venture_id",
+      "id",
+    ]);
+    customers.alias = "c";
+    const ventures = mockSource("src-v", "ventures.csv", ["id"]);
+    ventures.alias = "v";
+
+    const blueprints = reindexBlueprintSequence([createBlueprint("PreJoin")]);
+    blueprints[0].sources = withRootSourceFile(
+      blueprints[0].sources,
+      customers.id,
+      "c",
+    );
+
+    const key = createBlueprintPreJoinKey();
+    key.outputName = "effective_venture_id";
+    key.mode = "advanced";
+    key.operation = "CASE_WHEN";
+    key.advancedExpression =
+      "CASE WHEN c.venture_id.isna() | (c.venture_id == 0) THEN 1 ELSE c.venture_id END";
+    blueprints[0].preJoinKeys = [key];
+
+    const join = createBlueprintJoin();
+    join.sourceFileId = ventures.id;
+    join.alias = "v";
+    join.joinType = "LEFT";
+    const predicate = createFilterPredicate();
+    predicate.left = "c.effective_venture_id";
+    predicate.rightType = "column";
+    predicate.right = "v.id";
+    join.conditions = [predicate];
+    blueprints[0].joins = [join];
+
+    const config = compileWorkspaceToEngineConfig({
+      metadata: DEFAULT_SESSION_METADATA,
+      blueprints,
+      sourceFiles: [customers, ventures],
+    });
+
+    const blueprint = config.blueprints[0] as {
+      pre_join_derivations?: Record<string, unknown>[];
+      derivations: unknown[];
+      sources: { joins: { conditions: Record<string, unknown>[] }[] };
+    };
+
+    expect(blueprint.pre_join_derivations).toEqual([
+      {
+        variable_name: "effective_venture_id",
+        transform_type: "EXPRESSION",
+        expression:
+          "CASE WHEN c.venture_id.isna() | (c.venture_id == 0) THEN 1 ELSE c.venture_id END",
+      },
+    ]);
+    expect(blueprint.derivations).toEqual([]);
+    expect(blueprint.sources.joins[0].conditions).toEqual([
+      {
+        left: "c.effective_venture_id",
+        operator: "==",
+        right: "v.id",
+        right_type: "column",
+      },
+    ]);
+    expect(JSON.stringify(blueprint.sources.joins[0].conditions)).not.toContain(
+      "CASE WHEN",
+    );
   });
 });

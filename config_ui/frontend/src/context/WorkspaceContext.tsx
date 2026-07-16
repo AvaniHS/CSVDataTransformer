@@ -38,6 +38,7 @@ import {
   mappingsFromTargetColumns,
   updateBlueprintMappings,
 } from "@/lib/mappings";
+import { updateBlueprintPreJoinKeys } from "@/lib/preJoinKeys/mutations";
 import { updateBlueprintPostFilters } from "@/lib/postFilters";
 import { updateBlueprintRootPreFilters } from "@/lib/preFilters";
 import {
@@ -69,6 +70,10 @@ import {
   createBlueprintMapping,
   type BlueprintMapping,
 } from "@/types/mappings";
+import {
+  clonePreJoinKeys,
+  type BlueprintPreJoinKey,
+} from "@/types/preJoinKeys";
 import type { ValidationIssue, ValidationReport } from "@/types/validation";
 import {
   cloneTargetConfig,
@@ -112,6 +117,13 @@ type WorkspaceContextValue = {
     sourceFileId: string,
     updater: (filters: FilterNode[]) => FilterNode[],
   ) => void;
+  addPreJoinKey: (key: BlueprintPreJoinKey) => void;
+  updatePreJoinKey: (
+    keyId: string,
+    patch: Partial<BlueprintPreJoinKey>,
+  ) => void;
+  savePreJoinKey: (key: BlueprintPreJoinKey) => void;
+  deletePreJoinKey: (keyId: string) => void;
   saveJoin: (join: BlueprintJoin, joinIndex: number) => void;
   deleteJoin: (joinId: string) => void;
   updateJoinPreFilters: (
@@ -202,6 +214,7 @@ export function WorkspaceProvider({
       (workspace.blueprints ?? []).map((blueprint) => ({
         ...blueprint,
         pendingSourcePreFilters: blueprint.pendingSourcePreFilters ?? {},
+        preJoinKeys: blueprint.preJoinKeys ?? [],
       })),
     );
     setActiveBlueprintId(
@@ -277,6 +290,7 @@ export function WorkspaceProvider({
         source.pendingSourcePreFilters,
       );
       duplicate.joins = cloneJoins(source.joins);
+      duplicate.preJoinKeys = clonePreJoinKeys(source.preJoinKeys ?? []);
       duplicate.derivations = cloneDerivations(source.derivations);
       duplicate.postFilters = cloneFilterNodes(source.postFilters);
       duplicate.mappings = cloneMappings(source.mappings);
@@ -718,6 +732,57 @@ export function WorkspaceProvider({
     [activeBlueprintId],
   );
 
+  const addPreJoinKey = useCallback(
+    (key: BlueprintPreJoinKey) => {
+      setBlueprints((current) =>
+        updateBlueprintPreJoinKeys(current, activeBlueprintId, (keys) => [
+          ...keys,
+          key,
+        ]),
+      );
+    },
+    [activeBlueprintId],
+  );
+
+  const updatePreJoinKey = useCallback(
+    (keyId: string, patch: Partial<BlueprintPreJoinKey>) => {
+      setBlueprints((current) =>
+        updateBlueprintPreJoinKeys(current, activeBlueprintId, (keys) =>
+          keys.map((key) => (key.id === keyId ? { ...key, ...patch } : key)),
+        ),
+      );
+    },
+    [activeBlueprintId],
+  );
+
+  const savePreJoinKey = useCallback(
+    (key: BlueprintPreJoinKey) => {
+      setBlueprints((current) =>
+        updateBlueprintPreJoinKeys(current, activeBlueprintId, (keys) => {
+          const index = keys.findIndex((entry) => entry.id === key.id);
+          if (index >= 0) {
+            const next = [...keys];
+            next[index] = key;
+            return next;
+          }
+          return [...keys, key];
+        }),
+      );
+    },
+    [activeBlueprintId],
+  );
+
+  const deletePreJoinKey = useCallback(
+    (keyId: string) => {
+      setBlueprints((current) =>
+        updateBlueprintPreJoinKeys(current, activeBlueprintId, (keys) =>
+          keys.filter((key) => key.id !== keyId),
+        ),
+      );
+    },
+    [activeBlueprintId],
+  );
+
   const updatePostFilters = useCallback(
     (updater: (filters: FilterNode[]) => FilterNode[]) => {
       setBlueprints((current) =>
@@ -961,6 +1026,10 @@ export function WorkspaceProvider({
       setSourceIncluded,
       updateRootPreFilters,
       updatePendingSourcePreFilters,
+      addPreJoinKey,
+      updatePreJoinKey,
+      savePreJoinKey,
+      deletePreJoinKey,
       saveJoin,
       deleteJoin,
       updateJoinPreFilters,
@@ -1022,6 +1091,10 @@ export function WorkspaceProvider({
       setSourceIncluded,
       updateRootPreFilters,
       updatePendingSourcePreFilters,
+      addPreJoinKey,
+      updatePreJoinKey,
+      savePreJoinKey,
+      deletePreJoinKey,
       saveJoin,
       deleteJoin,
       updateJoinPreFilters,

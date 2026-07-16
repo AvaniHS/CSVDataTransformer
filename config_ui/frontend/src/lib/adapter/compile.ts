@@ -1,6 +1,10 @@
 import { castUiToEngine, quoteConstantLiteral } from "@/lib/adapter/cast";
 import { adaptDerivation } from "@/lib/adapter/derivations";
 import { adaptFilterNodes } from "@/lib/adapter/filters";
+import {
+  adaptPreJoinKeys,
+  PRE_JOIN_DERIVATIONS_FIELD,
+} from "@/lib/adapter/preJoinKeys";
 import { adaptPostFilterNodes } from "@/lib/adapter/postFilters";
 import type { Blueprint } from "@/lib/blueprints";
 import { resolveSourceFile } from "@/lib/joins/scope";
@@ -93,11 +97,14 @@ function adaptBlueprint(
     .map((derivation) => adaptDerivation(derivation))
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 
+  const preJoinDerivations = adaptPreJoinKeys(blueprint.preJoinKeys ?? []);
+
   const mappings = blueprint.mappings
     .map((mapping) => adaptMapping(mapping))
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 
   // Engine / REQUIREMENTS §7: mappings before post_filters in emitted JSON.
+  // Provisional: pre_join_derivations after pre_filters, before sources/joins (§5.3.4).
   return {
     sequence_order: blueprint.sequenceOrder,
     blueprint_id: blueprint.blueprintId,
@@ -115,6 +122,9 @@ function adaptBlueprint(
       joins,
     },
     pre_filters: adaptFilterNodes(blueprint.rootPreFilters),
+    ...(preJoinDerivations.length > 0
+      ? { [PRE_JOIN_DERIVATIONS_FIELD]: preJoinDerivations }
+      : {}),
     derivations,
     mappings,
     post_filters: adaptPostFilterNodes(blueprint.postFilters),

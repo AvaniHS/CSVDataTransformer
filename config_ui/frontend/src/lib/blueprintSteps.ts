@@ -36,6 +36,7 @@ export function getStepGate(
 
   if (
     stepId === "pre-filters" ||
+    stepId === "pre-join-keys" ||
     stepId === "joins" ||
     stepId === "derivations"
   ) {
@@ -131,6 +132,10 @@ export function getStepSummary(
     const n = blueprint.rootPreFilters.length + joinCount + pendingCount;
     return `${n} rule${n === 1 ? "" : "s"}`;
   }
+  if (stepId === "pre-join-keys") {
+    const n = blueprint.preJoinKeys.length;
+    return `${n} key${n === 1 ? "" : "s"}`;
+  }
   if (stepId === "joins") {
     const n = blueprint.joins.length;
     return `${n} join${n === 1 ? "" : "s"}`;
@@ -167,6 +172,9 @@ function isStepReady(stepId: ViewportSectionId, blueprint: Blueprint): boolean {
     return Object.values(blueprint.pendingSourcePreFilters ?? {}).some(
       (filters) => filters.length > 0,
     );
+  }
+  if (stepId === "pre-join-keys") {
+    return blueprint.preJoinKeys.length > 0;
   }
   if (stepId === "joins") {
     return blueprint.joins.length > 0;

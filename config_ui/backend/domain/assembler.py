@@ -96,6 +96,14 @@ def _adapt_blueprint(
         )
         if d is not None
     ]
+    pre_join_derivations = [
+        d
+        for d in (
+            _adapt_pre_join_key(item)
+            for item in (blueprint.get("preJoinKeys") or [])
+        )
+        if d is not None
+    ]
     mappings = [
         m
         for m in (
@@ -104,7 +112,7 @@ def _adapt_blueprint(
         if m is not None
     ]
 
-    return {
+    result: dict[str, Any] = {
         "sequence_order": int(blueprint.get("sequenceOrder") or 0),
         "blueprint_id": blueprint.get("blueprintId")
         or blueprint.get("id")
@@ -131,6 +139,16 @@ def _adapt_blueprint(
         "mappings": mappings,
         "post_filters": _adapt_post_filter_nodes(blueprint.get("postFilters") or []),
     }
+    # Provisional field (§10.2 item 4) — omit when empty so G0 still passes.
+    if pre_join_derivations:
+        # Insert after pre_filters for readable JSON order.
+        ordered: dict[str, Any] = {}
+        for key, value in result.items():
+            ordered[key] = value
+            if key == "pre_filters":
+                ordered["pre_join_derivations"] = pre_join_derivations
+        return ordered
+    return result
 
 
 def _adapt_filter_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -265,6 +283,15 @@ def _adapt_filter_node(node: dict[str, Any]) -> dict[str, Any]:
         "right": right,
         "right_type": right_type,
     }
+
+
+def _adapt_pre_join_key(key: dict[str, Any]) -> dict[str, Any] | None:
+    """Provisional pre_join_derivations[] item — derivation-shaped (§5.3.4 / §10.2)."""
+    as_derivation = {
+        **key,
+        "variableName": (key.get("outputName") or key.get("variableName") or "").strip(),
+    }
+    return _adapt_derivation(as_derivation)
 
 
 def _adapt_derivation(derivation: dict[str, Any]) -> dict[str, Any] | None:

@@ -10,6 +10,7 @@ import type { FilterNode } from "@/types/filters";
 import type { BlueprintJoin } from "@/types/joins";
 import type { BlueprintDerivation } from "@/types/derivations";
 import type { BlueprintMapping } from "@/types/mappings";
+import type { BlueprintPreJoinKey } from "@/types/preJoinKeys";
 
 export type Blueprint = {
   /** Stable UI key. */
@@ -32,6 +33,8 @@ export type Blueprint = {
   pendingSourcePreFilters: Record<string, FilterNode[]>;
   /** Sequential joins — maps to `sources.joins[]`. */
   joins: BlueprintJoin[];
+  /** Upstream computed keys before merge — maps to `pre_join_derivations[]` (§5.3.4). */
+  preJoinKeys: BlueprintPreJoinKey[];
   /** Calculated fields — maps to `derivations[]`. */
   derivations: BlueprintDerivation[];
   /** Target-column filters after mapping — maps to `post_filters`. */
@@ -59,6 +62,7 @@ export function createBlueprint(label?: string): Blueprint {
     rootPreFilters: [],
     pendingSourcePreFilters: {},
     joins: [],
+    preJoinKeys: [],
     derivations: [],
     postFilters: [],
     mappings: [],

@@ -3,7 +3,7 @@
 
 | Field         | Value                                                  |
 | ------------- | ------------------------------------------------------ |
-| Version       | 0.4                                                    |
+| Version       | 0.7                                                    |
 | Status        | **Phase 1** — unified specification                    |
 | Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.6 |
 
@@ -229,7 +229,7 @@ With several blueprints and a long Target → Mapping stack, users struggle to (
 | Topic | Decision |
 | ----- | -------- |
 | Editable names | User can **rename** a blueprint from the sidebar (inline edit or rename control). Label is required non-empty; uniqueness preferred but not hard-blocked. Persist with session workspace / clone copies the name with a suffix (e.g. “Copy”) |
-| Section collapse / expand | Each main-viewport **section** (Target, Sources, Pre-filters, Joins, Derivations, Post-filters, Mapping) supports **collapse and expand**. Collapsed = header (+ optional short summary); expanded = full section body |
+| Section collapse / expand | Each main-viewport **section** (Target, Sources, Pre-filters, **Pre-join keys**, Joins, Derivations, Post-filters, Mapping) supports **collapse and expand**. Collapsed = header (+ optional short summary); expanded = full section body |
 | Sidebar collapse | Entire Blueprints left navigator collapses to a **thin rail** (~icon + active label hint) so the config viewport widens; one control expands it again |
 | Default state | Sections: sensible defaults (missing → expanded). Sidebar: expanded by default; remember last collapse choice in UI chrome (`sessionStorage`) |
 | Scope | Collapse / rename chrome does not change exported engine JSON beyond existing label → `comment` mapping |
@@ -258,7 +258,7 @@ Even with collapsible sections, the center still presents Target → Mapping as 
 
 | Topic | Decision |
 | ----- | -------- |
-| Visibility | **One step body at a time** in the center work area (Target → Sources → Pre-filters → Joins → Derivations → **Mapping → Post-filters**) |
+| Visibility | **One step body at a time** in the center work area (Target → Sources → Pre-filters → **Pre-join keys** → Joins → Derivations → **Mapping → Post-filters**) |
 | Navigator | Vertical (preferred) or compact list of steps beside/above the work area — **not** merged into the Blueprints sidebar |
 | Current step | **Strongly highlighted** in the navigator so the user always knows where they are |
 | Direct jump | User may **click any non-grayed** step in the navigator to open it immediately |
@@ -318,7 +318,7 @@ Maps to `connections` + `sources.root_table` / `joins[]` (`file_name`, `alias`, 
 
 ### 5.3 Configure each blueprint (main viewport)
 
-Step navigator order (step **40**): Target → Sources → Pre-filters → Joins → Derivations → **Mapping → Post-filters**. Only one step body is shown at a time (§4.3).
+Step navigator order (step **40**, updated step **46**): Target → Sources → Pre-filters → **Pre-join keys** → Joins → Derivations → **Mapping → Post-filters**. Only one step body is shown at a time (§4.3).
 
 Work through steps in navigator order for the active blueprint.
 
@@ -345,7 +345,7 @@ Empty state banner: *"No target columns defined. Click 'Add Column' or upload a 
 
 **Root source:** searchable dropdown of uploaded source files + mandatory alias (default: shortened filename).
 
-Per blueprint, user selects which uploaded source files belong to this blueprint (supports use case C). The root table is always one file; additional files are joined in §5.3.4.
+Per blueprint, user selects which uploaded source files belong to this blueprint (supports use case C). The root table is always one file; additional files are joined in §5.3.5.
 
 Maps to `sources.root_table` (`connection_ref`, `file_name`, `alias`).
 
@@ -361,11 +361,11 @@ Filters applied **before** join merge, **per source file** — always **individu
 | Framing | Sequential list of sources (root first, then each additional selected source) — **not** “Root table / Join tables” |
 | Root | Builder → `blueprint.pre_filters` with `root_alias.column` only |
 | Additional source | Same builder → `joins[].pre_filters` on the join that uses that file (attach on join create / export) |
-| Not here | Join ON conditions (§5.3.4); cross-table rules that need another table’s columns |
+| Not here | Join ON conditions (§5.3.5); cross-table rules that need another table’s columns |
 
 **Example:** To keep only departments named `AI Engg` before/with the join, put a rule on the **dept** source pre-filters (`dept.name == 'AI Engg'`), not on root and not in post-filters as `dept.name`.
 
-Column and operator pickers are **searchable dropdowns** (§3.2). Joins (§5.3.4) remain the place for join type / ON — not for discovering “which tables get pre-filters.”
+Column and operator pickers are **searchable dropdowns** (§3.2). Joins (§5.3.5) remain the place for join type / ON — not for discovering “which tables get pre-filters.” CASE-like join keys belong in **Pre-join keys** (§5.3.4), not pre-filters.
 
 ##### Filter expression token assistance (step **41**)
 
@@ -378,12 +378,76 @@ Predicate rows use searchable column pickers. **Expression** rows show a scoped 
 | When | Whenever an **expression** filter node is active (pre-filters, post-filters; same pattern as derivation Advanced tokens) |
 | What | Show a **scoped available-token list** under the expression editor |
 | Pre-filter scope | That source’s qualified columns only — `alias.column` (sample style); never `alias__column` |
-| Post-filter scope | Unqualified **target** column names only (§5.3.6) |
+| Post-filter scope | Unqualified **target** column names only (§5.3.7) |
 | Interaction | Click inserts the token into the expression field at the caret |
 | Empty | If scope is empty, show why (e.g. “Select root source first”) |
-| Out of scope | Join ON stays predicates/groups only — no expression token panel there (§5.3.4 note) |
+| Out of scope | Join ON stays predicates/groups only — no expression token panel there (§5.3.5 note) |
 
-#### 5.3.4 Joins
+#### 5.3.4 Pre-join computed keys
+
+**Purpose:** Let users **derive join keys** the same way they derive columns — Visual `CASE_WHEN` / COALESCE-style recipes + Advanced expression — **before** merge. Join ON then stays a simple merge-safe `upstream.col == joined.col` (§5.3.5).
+
+**Pipeline intent (engine — §10.2 item 4):**
+
+```text
+pre-filters → pre-join computed keys → joins → derivations → mapping → post-filters
+```
+
+Config UI must not put SQL `CASE` / free-form expressions on join ON. Pre-join keys are the supported path for CASE-like join logic (Option A).
+
+**Wizard placement:** new viewport step **Pre-join keys** — after **Pre-filters**, before **Joins** (step **46**). Optional when blueprint uses only one source; unlocked when root source is configured (same gate as Joins).
+
+**Blueprint UI model (session + export adapter):**
+
+| Field | UI control | Notes |
+| ----- | ---------- | ----- |
+| Key list | Section panel + Add key | Ordered list per blueprint |
+| Output name | Text input | e.g. `effective_venture_id` — unique within upstream scope |
+| Builder | Visual (default) + Advanced | Reuse derivation builder patterns (§5.3.6) |
+| Scope | Auto | **Upstream only:** `root_table` + preceding joins (`joins[0..n-1]`). No columns from the table **being joined** in this step |
+| Reference form | Token pool | Qualified `alias.column` e.g. `c.effective_venture_id` — same style as other wizard tokens |
+
+**Export (step 49):** emit provisional blueprint field `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / REGEXP fields) **after** `pre_filters`, **not** inside `joins[].conditions` or post-join `derivations[]`. Omit when empty (G0-safe). Join ON references the materialized output column only. Final schema name TBD — see §10.2 item 4 (G0 fails while `additionalProperties: false` rejects the field).
+
+**Builder modes (parity with derivations where applicable):**
+
+| Mode | Behavior |
+| ---- | -------- |
+| **Visual (default)** | Output name + searchable operation dropdown (`CASE_WHEN`, `COALESCE`-style null default, …) + scoped argument pickers from upstream token pool |
+| **Advanced** | Monospace expression editor; **searchable** sidebar of valid upstream tokens (filter-as-you-type; click inserts — step **51**) |
+
+Mode switching follows derivation rules: Visual → Advanced serializes when possible; Advanced → Visual confirms overwrite.
+
+**Join integration (§5.3.5):**
+
+- **Match columns** left operand dropdown includes raw upstream columns **and** pre-join key outputs for the current upstream scope.
+- **Compound rules** left operands include pre-join keys; right operands unchanged (joined table or literal).
+- Pre-join keys are **reusable** across multiple joins on the same blueprint when scope allows (e.g. root key used before first join; keys after join *n* visible to join *n+1* only if defined before that join in the ordered list).
+
+**Examples the UI must support:**
+
+| User intent | Pre-join key | Join ON |
+| ----------- | ------------ | ------- |
+| Null/zero venture id → default 1 | `CASE WHEN c.venture_id IS NULL OR c.venture_id = 0 THEN 1 ELSE c.venture_id` → `c.effective_venture_id` | `c.effective_venture_id == v.id` |
+| COALESCE-style default | Visual COALESCE / CASE recipe on upstream column | `alias.coalesced_key == joined.id` |
+| Multi-step joins | Key on root used in join 1; second key after join 1 used in join 2 | Simple equality per join |
+
+**Validation (UI + cascade):**
+
+- Output name required, unique per blueprint pre-join key list.
+- Builder must reference only in-scope upstream columns.
+- Joins that reference a pre-join key must do so **after** that key appears in the ordered pre-join list (or key is defined before the join index in export order).
+- Cascade plain-language errors for missing/broken pre-join key refs.
+
+**Relationship to step 45:** the Join ON Null/zero helper was interim and is **removed in step 50**; CASE-like keys live only in Pre-join keys.
+
+**Out of scope (Phase 1):**
+
+- Expression objects on `joins[].conditions` (§10.2 item 5).
+- Post-join derivations as join keys (derivations still run after joins — §5.3.6).
+- Engine implementation in `csv_data_transformer/` from Config UI PRs.
+
+#### 5.3.5 Joins
 
 **Joins** (when blueprint uses 2+ sources): **Add Join** opens a modal dialog.
 
@@ -393,28 +457,40 @@ Predicate rows use searchable column pickers. **Expression** rows show a scoped 
 | Join type      | Searchable dropdown: `INNER`, `LEFT`, `RIGHT` (engine also supports `OUTER`) | `joins[].join_type`    |
 | Secondary file | Searchable dropdown from uploaded files                                      | `joins[].file_name`    |
 | Alias          | Text input                                                        | `joins[].alias`        |
-| **Join ON**    | Condition builder (see below)                                     | `joins[].conditions[]` |
+| **Join ON**    | Progressive condition UI (see below)                              | `joins[].conditions[]` |
 
 
 Sequential joins only — no arbitrary join graphs.
 
-##### Join ON — condition builder
+##### Join ON — progressive UX (steps **43–45**)
 
-Join ON must support **simple and compound** conditions — same expressive power as the engine join model (predicate + nested **AND** / **OR** groups). Reuse the same builder patterns as pre-filters (§5.3.3), adapted for join operand scoping.
+Join ON must cover every pattern the **engine can actually run** today: predicates + nested **AND** / **OR** groups, with at least one **merge-safe** `upstream.col == joined.col` key. Reuse filter builder patterns (§5.3.3) for compound mode, adapted for join operand scoping.
 
-**Supported condition forms:**
+**Progressive modes** (Join modal):
+
+
+| Mode | UI | Audience |
+| ---- | -- | -------- |
+| **Match columns** (default) | Compact key-pair list: Left (upstream) · Right (joined). Add key. Emits equality column predicates (implicit AND across pairs). Left list includes **Pre-join key** outputs | Most users |
+| **Compound rules** | Full condition builder (`allowExpressions={false}`): predicates + nested AND/OR | Power users |
+
+Mode switches must not silently destroy work: Match ↔ Compound serialize when possible.
+
+**CASE-like keys (step 50):** do **not** use a Join ON helper. Use **Pre-join keys** (§5.3.4) — recipe “Null or zero → default” opens that builder; then Match columns on `alias.effective_* == joined.id`.
+
+**Supported condition forms (export):**
 
 
 | Form             | UI                                            | Engine JSON                                      |
 | ---------------- | --------------------------------------------- | ------------------------------------------------ |
-| **Predicate**    | Single rule row                               | `{ left, operator, right?, right_type? }`        |
+| **Predicate**    | Single rule row / key pair                    | `{ left, operator, right?, right_type? }`        |
 | **Group**        | Nestable **AND** / **OR** container           | `{ logic, conditions: [...] }`                   |
-| **Implicit AND** | Multiple top-level predicates without a group | Top-level `conditions[]` items combined with AND |
+| **Implicit AND** | Multiple top-level predicates / key pairs     | Top-level `conditions[]` items combined with AND |
 
 
-Groups may **nest** (e.g. `(A AND B) OR (C AND D)`). UI: add group → set logic → add predicates or child groups.
+Groups may **nest** (e.g. `(A AND B) OR (C AND D)`).
 
-**Predicate row:**
+**Predicate / key-pair scoping:**
 
 
 | Field      | Control                    | Scope rule                                              |
@@ -427,20 +503,36 @@ Groups may **nest** (e.g. `(A AND B) OR (C AND D)`). UI: add group → set logic
 
 **Operators** (engine-supported in join conditions): `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT_IN`, `LIKE`, `NOT_LIKE`, `IS_NULL`, `IS_NOT_NULL`.
 
+**Merge-key rule (must enforce in UI + cascade):** Save / export requires ≥1 **column == column** predicate (`right_type: column`) that can serve as a pandas merge key. Warn or block when the tree has no such key (literals-only or OR-only trees that cannot merge safely). Prefer merge-safe equality keys; other predicates may become post-merge filters and can break LEFT JOIN semantics.
+
+**Recipes strip** (one-click starters):
+
+- Single key
+- Two-key AND
+- Alternate key OR (e.g. SKU or legacy SKU)
+- “Null or zero → default id” → navigates to **Pre-join keys** with CASE_WHEN starter (step **50**) — does **not** insert OR-trees on Join ON
+
+**Live summary:** show a human-readable ON chip in the modal and on the Joins list (e.g. `c.department_id = v.id`, `(A AND B) OR C`), not raw JSON. Warn icon on the list when merge-key validation fails.
+
 **Examples the UI must support:**
 
 - Simple key: `emp.department_id == dept.id`
 - Multi-key AND: `emp.id == dept.emp_id` **AND** `emp.region == dept.region`
-- Alternate match (CASE-like): **OR** group — `emp.sku == prod.sku` **OR** `emp.legacy_sku == prod.sku`
+- Alternate match: **OR** group — `emp.sku == prod.sku` **OR** `emp.legacy_sku == prod.sku`
 - Nullable guard: `dept.end_date IS_NULL` **OR** `dept.end_date >= emp.hire_date`
+- Null/zero default: use **Pre-join keys** (§5.3.4) — e.g. `effective_venture_id` then `c.effective_venture_id == v.id`
 
-> **Note:** Join conditions use **predicates and groups only** (no free-form expression filter in engine). Conditional logic such as “match on column A or column B” is modeled with **OR** groups. **CASE** transforms belong in derivations (§5.3.5), which run **after** joins.
+**Unsupported on Join ON (Phase 1 — do not invent JSON):**
+
+- SQL `CASE … END` / `COALESCE` on either side of ON — use **Pre-join keys** (§5.3.4) instead
+- Free-form expression join keys
+- Post-join derivations as join keys (derivations run **after** joins — §5.3.6)
 
 **Advanced mode (optional):** toggle to view/edit the condition tree as formatted JSON within the join modal (same guardrails as derivation Advanced mode).
 
-**Operand scoping (strict):** unchanged — left operands from upstream tables; right operands from the joined table only (or literals).
+**Operand scoping (strict):** left operands from upstream tables; right operands from the joined table only (or literals for non-key guards).
 
-#### 5.3.5 Derivations
+#### 5.3.6 Derivations
 
 Calculated fields after joins, before mapping. Opened via modal or inline panel.
 
@@ -452,7 +544,7 @@ Calculated fields after joins, before mapping. Opened via modal or inline panel.
 | Mode                         | Behavior                                                                                                                                               |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Visual Builder (default)** | Output name + searchable operation dropdown (`CONCAT`, `ADD`, `SUBTRACT`, `CASE_WHEN`, `UPPERCASE`, …) + searchable argument dropdowns from scope pool. No free-form typing. |
-| **Advanced Query**           | Monospace editor for custom expression logic; sidebar lists valid tokens (`emp.salary`, `dept.id`).                                                    |
+| **Advanced Query**           | Monospace editor for custom expression logic; **searchable** sidebar lists valid tokens (`emp.salary`, `dept.id`, `deriv.*`) — filter-as-you-type; click inserts (step **51**). |
 
 
 **Mode switching:**
@@ -462,7 +554,7 @@ Calculated fields after joins, before mapping. Opened via modal or inline panel.
 
 Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REGEXP_REPLACE` per parent §2.3.5).
 
-#### 5.3.6 Post-filters
+#### 5.3.7 Post-filters
 
 **Pipeline fact (must not drift):** `post_filters` run **after** `mappings` on the **target** DataFrame. Emitted JSON keeps engine order (mappings before `post_filters`).
 
@@ -487,7 +579,7 @@ Post-filters are **not** a multi-table working-set filter with `emp.*` / `dept.*
 | UI forms | Predicate / group / expression allowed in the wizard (§3.2) |
 | Export (step **42**) | Adapter emits **sample-compatible** JSON: `{ "type": "expression", "value": "<target_column …>" }` with unqualified names. Wizard may keep predicates for UX. |
 
-#### 5.3.7 Mapping grid
+#### 5.3.8 Mapping grid
 
 Dense spreadsheet table — each row = one `mappings[]` object.
 
@@ -499,7 +591,7 @@ Dense spreadsheet table — each row = one `mappings[]` object.
 | **Derived column** | Derived column | `DERIVED` | Derivation reference, e.g. `deriv.full_name` |
 | **Hard-coded value** | Constant | `CONSTANT` | Literal typed by user, e.g. `USA`, `0`, `ACTIVE` |
 
-No other mapping modes in Phase 1. Complex formulas belong in **derivations** (§5.3.5); the mapping row then references the derived output via **Derived column**.
+No other mapping modes in Phase 1. Complex formulas belong in **derivations** (§5.3.6); the mapping row then references the derived output via **Derived column**.
 
 **Layout:** full-width scroll, sticky header (`sticky top-0`), compact padding (`py-1 px-2` equivalent). Tab advances cells; arrow keys navigate.
 
@@ -518,7 +610,7 @@ No other mapping modes in Phase 1. Complex formulas belong in **derivations** (�
 | Source | UI control | Options / input |
 |---|---|---|
 | **Source column** | Searchable dropdown | All `root_table` and `joins[]` columns (`emp.first_name`, `dept.code`, …) |
-| **Derived column** | Searchable dropdown (or link to §5.3.5) | Saved derivations only (`deriv.{name}`) |
+| **Derived column** | Searchable dropdown (or link to §5.3.6) | Saved derivations only (`deriv.{name}`) |
 | **Hard-coded value** | Plain text input | User-typed literal; adapter emits engine-valid constant mapping |
 
 **Type inference (optional helper):** when value source is **Source column**, infer `cast_to` from sample data; user can override per row.
@@ -562,7 +654,7 @@ Users often need a clean slate after a failed experiment or when switching to a 
 | #   | Rule                                                                                                                                                                                                                                                             |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | **Cascade scan.** If a source file or alias changes or is removed, scan joins, filters, derivations, and mappings. Do **not** silently delete broken references — mark rows `hasError: true`, highlight in red, disable **Export Configuration** until resolved. |
-| 2   | **Join operand scope** — enforced per §5.3.4 predicate row rules.                                                                                                                                                                                                |
+| 2   | **Join operand scope** — enforced per §5.3.5 predicate row rules.                                                                                                                                                                                                |
 | 3   | **Sequence sync** — blueprint reorder updates all `sequence_order` values.                                                                                                                                                                                       |
 | 4   | **G0 on export** — compiled JSON must pass `schema/config.schema.json`.                                                                                                                                                                                          |
 | 5   | **Round-trip** — load → edit → re-export must preserve valid configs for all UI-supported features.                                                                                                                                                              |
@@ -643,7 +735,11 @@ Keep these out of Config UI implementation PRs until clarified with the transfor
 1. **Post-filter predicates** — Are `{ left, operator, right, right_type }` on unqualified target columns officially supported end-to-end, or is **expression-only** the supported form for `post_filters`? (Samples show expression only.)
 2. **Post-filter meaning** — Confirm pipeline: after mappings on target columns only — not a post-join multi-alias working set. Cross-table filters before map → source/join `pre_filters`.
 3. **Filter expression dialect** — Freeze authoring form in config JSON: `alias.column` vs physical `alias__column` in expression `value` strings (docs/samples disagree in places). Config UI will emit sample-style `alias.column` / bare target names until clarified.
-4. **Anything else** the UI wants that never appears in engine samples — list here before inventing JSON shapes.
+4. **Pre-join computed keys (Option A — steps 46–50)** — Engine must materialize upstream computed columns **before** merge (e.g. `CASE WHEN venture_id IS NULL OR venture_id = 0 THEN 1 ELSE venture_id` → `c.effective_venture_id`, then join ON `c.effective_venture_id == v.id`).
+   - **Provisional Config UI export field (step 49):** blueprint-level `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / `REGEXP_REPLACE` fields). Emitted **after** `pre_filters`, **separate from** `sources.joins[].conditions` and post-join `derivations[]`. Omitted when empty so existing G0/schema still passes.
+   - **Schema gap:** `schema/config.schema.json` blueprint `additionalProperties: false` — configs **with** pre-join keys will fail G0 until the engine/schema adds `pre_join_derivations`. Do not invent CASE-on-ON JSON.
+5. **Expression join ON** — Whether free-form expression is allowed on join conditions (today: predicates/groups only; merge needs column==column). **Superseded for CASE-like keys by item 4** — prefer pre-join keys over expression ON.
+6. **Anything else** the UI wants that never appears in engine samples — list here before inventing JSON shapes.
 
 ---
 
@@ -696,16 +792,16 @@ Numbered checklist ordered for **incremental UI testing** — each step should b
 - [x] **9.** Viewport — **Pre-filters** — predicate/group builder per root and join file; searchable column/operator dropdowns (§5.3.3).  
   *Test:* add a root pre-filter using columns from step 6 preview.
 
-- [x] **10.** Viewport — **Joins** — Add Join modal, compound ON (predicates + nested AND/OR), full operators, scoped operands (§5.3.4).  
+- [x] **10.** Viewport — **Joins** — Add Join modal, compound ON (predicates + nested AND/OR), full operators, scoped operands (§5.3.5).  
   *Test:* join two uploaded sources with a simple key, then an OR group.
 
-- [x] **11.** Viewport — **Derivations** — hybrid Visual + Advanced builder; outputs register in token pool (§5.3.5).  
+- [x] **11.** Viewport — **Derivations** — hybrid Visual + Advanced builder; outputs register in token pool (§5.3.6).  
   *Test:* create a derivation; confirm it appears in downstream pickers (step 13).
 
-- [x] **12.** Viewport — **Post-filters** — rules on target column names (§5.3.6).  
+- [x] **12.** Viewport — **Post-filters** — rules on target column names (§5.3.7).  
   *Test:* add a post-filter using target headers from step 7.
 
-- [x] **13.** Viewport — **Mapping grid** — source column / derived column / hard-coded value per row; cast, nullable (§5.3.7).  
+- [x] **13.** Viewport — **Mapping grid** — source column / derived column / hard-coded value per row; cast, nullable (§5.3.8).  
   *Test:* map columns for use case A; use derived output from step 11; add a constant row.
 
 - [x] **14.** State guardrails — cascade scan on alias/file delete, `hasError` highlights, disable Export on blocking errors (§6).  
@@ -758,19 +854,55 @@ Blueprint step focus (§4.3):
 - [x] **38.** **Single-step navigator** — one config step visible at a time; section navigator highlights current step; click jumps to unlocked steps; gray out gated steps; keep **Prev** / **Next** (§4.3).
   *Test:* with no root source, Mapping is grayed; after Sources + Target columns, click Mapping (or Next) opens it; current step stays highlighted in the navigator.
 
-Filter UX corrections (§5.3.3 / §5.3.6) — **Config UI only**; sample-compatible export (§1, §10):
+Filter UX corrections (§5.3.3 / §5.3.7) — **Config UI only**; sample-compatible export (§1, §10):
 
 - [x] **39.** **Pre-filters per selected source (table scope)** — sequential list of **all sources on this blueprint**; each panel scoped to **that source’s alias only**; not “Root / Join tables.” Emit `blueprint.pre_filters` + `joins[].pre_filters` (§5.3.3).
   *Test:* root + 2 included sources → three panels; root rules use only root alias; dept rules only `dept.*`; join ON UI untouched; export places secondary rules under the matching `joins[]` entry.
 
-- [x] **40.** **Post-filters after Mapping + target columns only** — navigator order ends `… → Mapping → Post-filters`; picker = mapped/target columns only; copy: output filters, not `emp.*` / `dept.*`. Cross-table “filter by other table” guidance points users to **pre-filters** on that source (§5.3.6).
+- [x] **40.** **Post-filters after Mapping + target columns only** — navigator order ends `… → Mapping → Post-filters`; picker = mapped/target columns only; copy: output filters, not `emp.*` / `dept.*`. Cross-table “filter by other table” guidance points users to **pre-filters** on that source (§5.3.7).
   *Test:* order is Mapping then Post-filters; picker shows `department_name` not `dept.name`; helper copy mentions mapping then filter.
 
 - [x] **41.** **Filter expression token list** — expression rows show scoped tokens (pre-filter = that source’s `alias.column`; post-filter = bare target names); click-to-insert when practical (§5.3.3).
   *Test:* root expression shows `emp.*` only; post-filter expression shows target names only; no `alias__column` tokens in the list.
 
-- [x] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.6, §7).
+- [x] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.7, §7).
   *Test:* export a post-filter on `department_name` → JSON matches sample style (expression + bare name); no `dept.name` / `emp__id` in `post_filters`; file changes only under `config_ui/`.
+
+Join ON progressive UX (§5.3.5) — **Config UI only**; sample-compatible predicates/groups; no CASE-on-ON JSON:
+
+- [x] **43.** **Match columns + merge-key validation** — default Join ON mode is key-pair list (upstream · joined); require ≥1 `col == col` merge key before Save; cascade shows plain-language errors; emit existing `conditions[]` predicates (§5.3.5).
+  *Test:* add LEFT join with one key pair → export has equality column condition; remove all column==column keys → Save blocked / cascade error.
+
+- [x] **44.** **Compound rules + recipes + ON summary** — Compound mode reuses condition builder (no expressions); recipe starters (single key, two-key AND, alternate OR); live ON summary in modal and Joins list (§5.3.5).
+  *Test:* recipe “alternate key OR” inserts nested OR group; Joins list shows human summary; Match ↔ Compound round-trips when possible.
+
+- [x] **45.** **Null/zero → default join-key helper** — guided helper for CASE-like keys with honest copy (prepare effective column or wait on §10.2); does not emit unsupported CASE-on-ON; optional path to simple key + pre-filter (§5.3.5). **Superseded by step 50** (helper removed; recipe opens Pre-join keys).
+  *Test:* open helper from recipe; copy explains unsupported CASE on ON; choosing “simple join on key” yields a normal merge-safe predicate only.
+
+Pre-join computed keys (§5.3.4, Option A) — **Config UI + §10.2 engine contract**; CASE-like join logic via derived keys before merge:
+
+- [x] **46.** **Pre-join keys — navigator + blueprint model** — new step between Pre-filters and Joins; `preJoinKeys[]` in blueprint session model; gate unlocked with root source; optional when single-source blueprint (§5.3.4).
+  *Test:* step appears in navigator order; persists keys in session; locked until Sources complete.
+
+- [x] **47.** **Pre-join key builder (Visual + Advanced)** — Add/Edit modal reuses derivation builder patterns (`CASE_WHEN`, COALESCE-style recipes, Advanced expression); upstream scope only (root + prior joins); output name + token `alias.column` in scoped pool (§5.3.4, §5.3.6).
+  *Test:* create `effective_venture_id` CASE for null/zero → 1; token list shows `c.effective_venture_id`; joined-table columns absent from picker.
+
+- [x] **48.** **Join ON references pre-join keys** — Match columns / Compound left operands include pre-join key outputs; ON summary shows computed key; cascade errors on missing or out-of-order refs (§5.3.4, §5.3.5).
+  *Test:* join `c.effective_venture_id == v.id`; broken ref blocks Save; summary readable on Joins list.
+
+- [x] **49.** **Export adapter + hydrator (provisional shape)** — emit pre-join keys separate from `joins[].conditions` and post-join `derivations[]`; document field name in §10.2 until engine confirms; round-trip for UI-supported subset; **no** `csv_data_transformer/` edits in Config UI PR (§5.3.4, §10.2 item 4).
+  *Test:* export contains pre-join key definition + simple join equality; downloaded JSON does not put CASE on ON; hydrator restores wizard state.
+
+- [x] **50.** **Demote null/zero helper → pre-join key recipe** — recipe “Null or zero → default” opens Pre-join key builder with CASE_WHEN starter; remove or hide standalone Null/zero → default join mode; update Join ON copy to point users to Pre-join keys (§5.3.4, §5.3.5).
+  *Test:* venture_id example: recipe → pre-join key → Match columns join only; no OR-tree on ON required.
+
+Token pickers UX — large scoped lists need search (derivations + pre-join keys):
+
+- [ ] **51.** **Searchable token sidebar (shared)** — shared filter-as-you-type token list for Advanced (and other long token panels): search box filters `alias.column` / `deriv.*` labels; empty state when no matches; click still inserts at caret / into expression. Reuse in **Derivation** and **Pre-join key** modals (§5.3.4, §5.3.6).
+  *Test:* type a partial column name in Derivation Advanced sidebar → list narrows; same control in Pre-join key Advanced sidebar; clear search restores full scoped list.
+
+- [ ] **52.** **Token pool panels on section pages** — Derivations “Token pool” and Pre-join keys “Upstream token pool” use the same searchable list pattern when lists are long (§5.3.4, §5.3.6).
+  *Test:* with many columns, filter the section token pool without opening the modal.
 ### Acceptance (19–30)
 
 Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:

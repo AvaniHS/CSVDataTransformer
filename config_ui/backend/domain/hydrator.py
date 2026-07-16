@@ -181,6 +181,19 @@ def _hydrate_blueprint(
         for arg in derivation.get("args") or []:
             _note_qualified(str(arg), alias_to_file, source_registry)
 
+    pre_join_keys = [
+        _hydrate_pre_join_key(item)
+        for item in (bp.get("pre_join_derivations") or [])
+    ]
+    for key in pre_join_keys:
+        _note_qualified(
+            key.get("advancedExpression") or "",
+            alias_to_file,
+            source_registry,
+        )
+        for arg in key.get("args") or []:
+            _note_qualified(str(arg), alias_to_file, source_registry)
+
     target_columns = []
     seen_cols: set[str] = set()
     for mapping in mappings:
@@ -207,6 +220,7 @@ def _hydrate_blueprint(
         "rootPreFilters": root_pre,
         "pendingSourcePreFilters": {},
         "joins": joins_out,
+        "preJoinKeys": pre_join_keys,
         "derivations": derivations,
         "postFilters": post_filters,
         "mappings": mappings,
@@ -301,6 +315,22 @@ def _hydrate_mapping(mapping: dict[str, Any]) -> dict[str, Any]:
         "castTo": _cast_engine_to_ui(str(mapping.get("cast_to") or "str")),
         "isNullable": bool(mapping.get("is_nullable", True)),
         "defaultValue": str(mapping.get("default_value") or ""),
+    }
+
+
+def _hydrate_pre_join_key(item: dict[str, Any]) -> dict[str, Any]:
+    """Hydrate provisional pre_join_derivations[] → blueprint.preJoinKeys."""
+    hydrated = _hydrate_derivation(item)
+    return {
+        "id": hydrated["id"],
+        "outputName": hydrated["variableName"],
+        "mode": hydrated["mode"],
+        "operation": hydrated["operation"],
+        "args": hydrated["args"],
+        "pattern": hydrated["pattern"],
+        "replacement": hydrated["replacement"],
+        "advancedExpression": hydrated["advancedExpression"],
+        "comment": hydrated["comment"],
     }
 
 
