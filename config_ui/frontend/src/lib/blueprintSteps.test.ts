@@ -27,12 +27,12 @@ describe("blueprintSteps gates", () => {
     expect(getStepGate("mapping", blueprint).unlocked).toBe(false);
   });
 
-  it("unlocks Mapping when root source and target columns exist", () => {
+  it("unlocks Mapping and Post-filters when root source and target columns exist", () => {
     const blueprint = createBlueprint("Test");
     blueprint.sources.rootSourceFileId = "src-1";
     blueprint.target.columns = [createTargetColumn("id")];
-    expect(getStepGate("post-filters", blueprint).unlocked).toBe(true);
     expect(getStepGate("mapping", blueprint).unlocked).toBe(true);
+    expect(getStepGate("post-filters", blueprint).unlocked).toBe(true);
   });
 
   it("resolves active step away from a locked preferred step", () => {
@@ -40,7 +40,7 @@ describe("blueprintSteps gates", () => {
     expect(resolveActiveStep("mapping", blueprint)).toBe("sources");
   });
 
-  it("finds next and previous unlocked neighbors", () => {
+  it("orders Mapping before Post-filters in Prev/Next", () => {
     const blueprint = createBlueprint("Test");
     blueprint.sources.rootSourceFileId = "src-1";
     blueprint.target.columns = [createTargetColumn("id")];
@@ -48,8 +48,14 @@ describe("blueprintSteps gates", () => {
     expect(findAdjacentUnlockedStep("sources", blueprint, 1)).toBe(
       "pre-filters",
     );
-    expect(findAdjacentUnlockedStep("mapping", blueprint, -1)).toBe(
+    expect(findAdjacentUnlockedStep("derivations", blueprint, 1)).toBe(
+      "mapping",
+    );
+    expect(findAdjacentUnlockedStep("mapping", blueprint, 1)).toBe(
       "post-filters",
+    );
+    expect(findAdjacentUnlockedStep("post-filters", blueprint, -1)).toBe(
+      "mapping",
     );
     expect(findAdjacentUnlockedStep("target", blueprint, -1)).toBeNull();
   });

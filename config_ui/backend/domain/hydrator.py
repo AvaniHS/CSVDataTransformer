@@ -205,6 +205,7 @@ def _hydrate_blueprint(
             "includedSourceFileIds": included,
         },
         "rootPreFilters": root_pre,
+        "pendingSourcePreFilters": {},
         "joins": joins_out,
         "derivations": derivations,
         "postFilters": post_filters,

@@ -129,12 +129,115 @@ def _adapt_blueprint(
         "derivations": derivations,
         # Engine order: mappings before post_filters
         "mappings": mappings,
-        "post_filters": _adapt_filter_nodes(blueprint.get("postFilters") or []),
+        "post_filters": _adapt_post_filter_nodes(blueprint.get("postFilters") or []),
     }
 
 
 def _adapt_filter_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [_adapt_filter_node(node) for node in nodes]
+
+
+def _adapt_post_filter_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sample-compatible post_filters: expression + unqualified target names (step 42)."""
+    adapted: list[dict[str, Any]] = []
+    for node in nodes:
+        value = _filter_node_to_expression(node)
+        if value:
+            adapted.append({"type": "expression", "value": value})
+    return adapted
+
+
+def _filter_node_to_expression(node: dict[str, Any]) -> str | None:
+    kind = node.get("kind")
+    if kind == "expression" or node.get("type") == "expression":
+        value = str(node.get("value") or "").strip()
+        return value or None
+
+    if kind == "group" or ("logic" in node and "conditions" in node):
+        parts = [
+            part
+            for part in (
+                _filter_node_to_expression(child)
+                for child in (node.get("conditions") or [])
+            )
+            if part
+        ]
+        if not parts:
+            return None
+        if len(parts) == 1:
+            return parts[0]
+        joiner = " or " if (node.get("logic") or "AND") == "OR" else " and "
+        return joiner.join(f"({part})" for part in parts)
+
+    return _predicate_to_expression(node)
+
+
+def _predicate_to_expression(node: dict[str, Any]) -> str | None:
+    left = str(node.get("left") or "").strip()
+    if not left:
+        return None
+
+    operator = str(node.get("operator") or "==")
+    if operator in NULL_FILTER_OPERATORS:
+        return f"{left}.isna()" if operator == "IS_NULL" else f"{left}.notna()"
+
+    right_raw = node.get("right")
+    right_type = node.get("rightType") or node.get("right_type") or "literal"
+
+    if operator in {"IN", "NOT_IN"}:
+        if right_type == "literal":
+            items = _parse_literal_list(str(right_raw or ""))
+            formatted = [_format_expression_literal(item) for item in items]
+        elif isinstance(right_raw, list):
+            formatted = [_format_expression_literal(str(item)) for item in right_raw]
+        else:
+            formatted = [str(right_raw or "").strip()]
+        formatted = [item for item in formatted if item]
+        if not formatted:
+            return None
+        list_expr = "[" + ", ".join(formatted) + "]"
+        return f"{left} in {list_expr}" if operator == "IN" else f"{left} not in {list_expr}"
+
+    right_text = str(right_raw or "").strip()
+    if not right_text:
+        return None
+
+    if operator == "LIKE":
+        pattern = (
+            _format_expression_literal(right_text)
+            if right_type == "literal"
+            else right_text
+        )
+        return f"{left}.str.contains({pattern}, regex=True, na=False)"
+
+    if operator == "NOT_LIKE":
+        pattern = (
+            _format_expression_literal(right_text)
+            if right_type == "literal"
+            else right_text
+        )
+        return f"~{left}.str.contains({pattern}, regex=True, na=False)"
+
+    right_expr = (
+        right_text if right_type == "column" else _format_expression_literal(right_text)
+    )
+    return f"{left} {operator} {right_expr}"
+
+
+def _format_expression_literal(raw: str) -> str:
+    trimmed = raw.strip()
+    if not trimmed:
+        return "''"
+    if (trimmed.startswith("'") and trimmed.endswith("'")) or (
+        trimmed.startswith('"') and trimmed.endswith('"')
+    ):
+        return trimmed
+    if trimmed.lower() in {"true", "false"}:
+        return trimmed.lower()
+    if re.fullmatch(r"-?\d+(\.\d+)?", trimmed):
+        return trimmed
+    escaped = trimmed.replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{escaped}'"
 
 
 def _adapt_filter_node(node: dict[str, Any]) -> dict[str, Any]:

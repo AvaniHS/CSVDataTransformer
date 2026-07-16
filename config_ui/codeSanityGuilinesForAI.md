@@ -51,7 +51,7 @@ config_ui/
 ```
 
 * **Monolithic files are prohibited** — no single 800-line `Wizard.tsx` or `routes.py`.
-* **Feature folders** map to wizard steps (`setup`, `upload`, `pre-filters`, `joins`, `derivations`, `post-filters`, `mappings`, `review`).
+* **Feature folders** map to wizard steps (`setup`, `upload`, `pre-filters`, `joins`, `derivations`, `mappings`, `post-filters`, `review`).
 * **Loose coupling:** FE talks to BE only via REST. BE does not serve transform/pandas logic to the browser.
 
 ### 1.2 Responsibility split
@@ -190,7 +190,8 @@ Mirror parent engine API discipline ([`../docs/codeSanityGuilinesForAI.md` §7](
 | **No pandas in routes** | Routes parse HTTP, call services, return DTOs. |
 | **Optional parent package** | BE may `pip install -e` parent for shared G0 validator — but FE never does. |
 | **Schema is law** | Generated JSON must validate against `schema/config.schema.json`. |
-| **Engine order** | Emit pipeline arrays in engine order: mappings before `post_filters` in JSON even though wizard UX order is derive → post-filter → map. |
+| **Engine order** | Emit pipeline arrays in engine order: mappings before `post_filters` in JSON even though wizard UX order is Mapping → Post-filters (step 40). |
+| **Post-filter export** | Emit sample-shaped `post_filters` as expression objects with unqualified target names (step 42); do not require parent engine package changes for authoring. |
 
 ### 4.3 Session & file handling
 

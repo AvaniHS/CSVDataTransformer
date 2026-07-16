@@ -49,6 +49,20 @@ export function getStepGate(
   }
 
   if (stepId === "post-filters") {
+    // After Mapping in the navigator (step 40) — same prerequisites as Mapping.
+    if (!hasRootSource(blueprint) && !hasTargetColumns(blueprint)) {
+      return {
+        unlocked: false,
+        lockReason:
+          "Select a root source and add target columns (then map) before post-filters.",
+      };
+    }
+    if (!hasRootSource(blueprint)) {
+      return {
+        unlocked: false,
+        lockReason: "Select a root source in Sources first.",
+      };
+    }
     if (!hasTargetColumns(blueprint)) {
       return {
         unlocked: false,
@@ -107,7 +121,14 @@ export function getStepSummary(
     return `${root} · ${included} file${included === 1 ? "" : "s"}`;
   }
   if (stepId === "pre-filters") {
-    const n = blueprint.rootPreFilters.length;
+    const pendingCount = Object.values(
+      blueprint.pendingSourcePreFilters ?? {},
+    ).reduce((sum, filters) => sum + filters.length, 0);
+    const joinCount = blueprint.joins.reduce(
+      (sum, join) => sum + join.preFilters.length,
+      0,
+    );
+    const n = blueprint.rootPreFilters.length + joinCount + pendingCount;
     return `${n} rule${n === 1 ? "" : "s"}`;
   }
   if (stepId === "joins") {
@@ -137,7 +158,15 @@ function isStepReady(stepId: ViewportSectionId, blueprint: Blueprint): boolean {
     return hasRootSource(blueprint);
   }
   if (stepId === "pre-filters") {
-    return blueprint.rootPreFilters.length > 0;
+    if (blueprint.rootPreFilters.length > 0) {
+      return true;
+    }
+    if (blueprint.joins.some((join) => join.preFilters.length > 0)) {
+      return true;
+    }
+    return Object.values(blueprint.pendingSourcePreFilters ?? {}).some(
+      (filters) => filters.length > 0,
+    );
   }
   if (stepId === "joins") {
     return blueprint.joins.length > 0;

@@ -258,14 +258,14 @@ Even with collapsible sections, the center still presents Target → Mapping as 
 
 | Topic | Decision |
 | ----- | -------- |
-| Visibility | **One step body at a time** in the center work area (Target, Sources, Pre-filters, Joins, Derivations, Post-filters, Mapping) |
+| Visibility | **One step body at a time** in the center work area (Target → Sources → Pre-filters → Joins → Derivations → **Mapping → Post-filters**) |
 | Navigator | Vertical (preferred) or compact list of steps beside/above the work area — **not** merged into the Blueprints sidebar |
 | Current step | **Strongly highlighted** in the navigator so the user always knows where they are |
 | Direct jump | User may **click any non-grayed** step in the navigator to open it immediately |
 | Prev / Next | Always available (enable/disable from prerequisites): move to previous/next **allowed** step in order |
 | Gray / locked | Steps whose **prerequisites are unmet** are grayed / disabled; tooltip explains what to finish first. Locked steps are **not** clickable |
 | Optional steps | Pre-filters, Joins, Derivations, Post-filters unlock when prerequisites hold but may remain empty — unlocking ≠ requiring content |
-| Prerequisites (v1) | **Target** + **Sources**: always available. **Pre-filters / Joins / Derivations**: require root source. **Post-filters**: require ≥1 target column. **Mapping**: require root source **and** ≥1 target column |
+| Prerequisites (v1) | **Target** + **Sources**: always available. **Pre-filters / Joins / Derivations**: require root source. **Mapping** + **Post-filters**: require root source **and** ≥1 target column (Post-filters follows Mapping in the navigator — step **40**) |
 | Per-blueprint memory | Remember last active step per blueprint when switching Blueprints sidebar selection |
 | Scope | UI chrome only; does not change engine JSON shape |
 
@@ -318,7 +318,9 @@ Maps to `connections` + `sources.root_table` / `joins[]` (`file_name`, `alias`, 
 
 ### 5.3 Configure each blueprint (main viewport)
 
-Work through sections **top to bottom** for the active blueprint.
+Step navigator order (step **40**): Target → Sources → Pre-filters → Joins → Derivations → **Mapping → Post-filters**. Only one step body is shown at a time (§4.3).
+
+Work through steps in navigator order for the active blueprint.
 
 #### 5.3.1 Target configuration
 
@@ -365,19 +367,19 @@ Filters applied **before** join merge, **per source file** — always **individu
 
 Column and operator pickers are **searchable dropdowns** (§3.2). Joins (§5.3.4) remain the place for join type / ON — not for discovering “which tables get pre-filters.”
 
-##### Filter expression token assistance (planned — step **41**)
+##### Filter expression token assistance (step **41**)
 
-Predicate rows already use searchable column pickers. **Expression** rows are free-form text today — users cannot see legal tokens.
+Predicate rows use searchable column pickers. **Expression** rows show a scoped **available-token** list; click inserts at the caret.
 
 **Locked UX preferences:**
 
 | Topic | Decision |
 | ----- | -------- |
 | When | Whenever an **expression** filter node is active (pre-filters, post-filters; same pattern as derivation Advanced tokens) |
-| What | Show a **scoped available-token list** beside or under the expression editor |
-| Pre-filter scope | That source’s qualified columns only — export dialect `alias.column` (sample style) |
+| What | Show a **scoped available-token list** under the expression editor |
+| Pre-filter scope | That source’s qualified columns only — `alias.column` (sample style); never `alias__column` |
 | Post-filter scope | Unqualified **target** column names only (§5.3.6) |
-| Interaction | Click (or insert control) copies/inserts the token into the expression field at caret when practical; list remains read-only reference if insert is awkward |
+| Interaction | Click inserts the token into the expression field at the caret |
 | Empty | If scope is empty, show why (e.g. “Select root source first”) |
 | Out of scope | Join ON stays predicates/groups only — no expression token panel there (§5.3.4 note) |
 
@@ -483,7 +485,7 @@ Post-filters are **not** a multi-table working-set filter with `emp.*` / `dept.*
 | Step placement | **Post-filters after Mapping** in the step navigator so “post” matches pipeline timing |
 | Copy | Filters apply to **output / mapped target columns**, not source aliases |
 | UI forms | Predicate / group / expression allowed in the wizard (§3.2) |
-| Export (step 42) | Adapter must emit **sample-compatible** JSON (prefer expression form with bare target names when that is what samples show). UI-only — no engine package changes |
+| Export (step **42**) | Adapter emits **sample-compatible** JSON: `{ "type": "expression", "value": "<target_column …>" }` with unqualified names. Wizard may keep predicates for UX. |
 
 #### 5.3.7 Mapping grid
 
@@ -758,16 +760,16 @@ Blueprint step focus (§4.3):
 
 Filter UX corrections (§5.3.3 / §5.3.6) — **Config UI only**; sample-compatible export (§1, §10):
 
-- [ ] **39.** **Pre-filters per selected source (table scope)** — sequential list of **all sources on this blueprint**; each panel scoped to **that source’s alias only**; not “Root / Join tables.” Emit `blueprint.pre_filters` + `joins[].pre_filters` (§5.3.3).
+- [x] **39.** **Pre-filters per selected source (table scope)** — sequential list of **all sources on this blueprint**; each panel scoped to **that source’s alias only**; not “Root / Join tables.” Emit `blueprint.pre_filters` + `joins[].pre_filters` (§5.3.3).
   *Test:* root + 2 included sources → three panels; root rules use only root alias; dept rules only `dept.*`; join ON UI untouched; export places secondary rules under the matching `joins[]` entry.
 
-- [ ] **40.** **Post-filters after Mapping + target columns only** — navigator order ends `… → Mapping → Post-filters`; picker = mapped/target columns only; copy: output filters, not `emp.*` / `dept.*`. Cross-table “filter by other table” guidance points users to **pre-filters** on that source (§5.3.6).
+- [x] **40.** **Post-filters after Mapping + target columns only** — navigator order ends `… → Mapping → Post-filters`; picker = mapped/target columns only; copy: output filters, not `emp.*` / `dept.*`. Cross-table “filter by other table” guidance points users to **pre-filters** on that source (§5.3.6).
   *Test:* order is Mapping then Post-filters; picker shows `department_name` not `dept.name`; helper copy mentions mapping then filter.
 
-- [ ] **41.** **Filter expression token list** — expression rows show scoped tokens (pre-filter = that source’s `alias.column`; post-filter = bare target names); click-to-insert when practical (§5.3.3).
+- [x] **41.** **Filter expression token list** — expression rows show scoped tokens (pre-filter = that source’s `alias.column`; post-filter = bare target names); click-to-insert when practical (§5.3.3).
   *Test:* root expression shows `emp.*` only; post-filter expression shows target names only; no `alias__column` tokens in the list.
 
-- [ ] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.6, §7).
+- [x] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.6, §7).
   *Test:* export a post-filter on `department_name` → JSON matches sample style (expression + bare name); no `dept.name` / `emp__id` in `post_filters`; file changes only under `config_ui/`.
 ### Acceptance (19–30)
 

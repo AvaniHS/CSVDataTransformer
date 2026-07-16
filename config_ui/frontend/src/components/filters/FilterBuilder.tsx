@@ -1,9 +1,11 @@
 import { Plus, Trash2 } from "lucide-react";
+import { useRef } from "react";
 
 import { SearchableCombobox } from "@/components/SearchableCombobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PredicateRow } from "@/components/filters/PredicateRow";
+import { insertTokenAtCaret } from "@/lib/filters/insertToken";
 import { LOGIC_OPTIONS } from "@/lib/filters/options";
 import {
   appendFilterNode,
@@ -33,6 +35,8 @@ type FilterBuilderProps = {
   rightLabel?: string;
   leftPlaceholder?: string;
   expressionPlaceholder?: string;
+  /** Shown under expression rows when the scoped token list is empty. */
+  expressionTokensEmptyMessage?: string;
 };
 
 function resolveColumnOptions({
@@ -53,39 +57,89 @@ function ExpressionRow({
   onChange,
   onRemove,
   placeholder,
+  tokens,
+  tokensEmptyMessage,
 }: {
   expression: FilterExpression;
   onChange: (expression: FilterExpression) => void;
   onRemove: () => void;
   placeholder: string;
+  tokens: ComboboxOption[];
+  tokensEmptyMessage: string;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const insertToken = (token: string) => {
+    const input = inputRef.current;
+    const start = input?.selectionStart ?? expression.value.length;
+    const end = input?.selectionEnd ?? start;
+    const next = insertTokenAtCaret(expression.value, token, start, end);
+    onChange({ ...expression, value: next.value });
+    requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-3 sm:flex-row sm:items-end">
-      <label className="grid min-w-0 flex-1 gap-1 text-xs">
-        <span className="font-medium text-[var(--color-text-muted)]">
-          Expression
-        </span>
-        <Input
-          value={expression.value}
-          onChange={(event) =>
-            onChange({ ...expression, value: event.target.value })
-          }
-          placeholder={placeholder}
-          className="font-mono"
-          aria-label="Filter expression"
-        />
-      </label>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-9 w-9 shrink-0 p-0 text-[var(--color-error)] hover:text-[var(--color-error)]"
-        onClick={onRemove}
-        aria-label="Remove expression"
-        title="Remove expression"
-      >
-        <Trash2 className="size-4" aria-hidden />
-      </Button>
+    <div className="space-y-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <label className="grid min-w-0 flex-1 gap-1 text-xs">
+          <span className="font-medium text-[var(--color-text-muted)]">
+            Expression
+          </span>
+          <Input
+            ref={inputRef}
+            value={expression.value}
+            onChange={(event) =>
+              onChange({ ...expression, value: event.target.value })
+            }
+            placeholder={placeholder}
+            className="font-mono"
+            aria-label="Filter expression"
+          />
+        </label>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-9 w-9 shrink-0 p-0 text-[var(--color-error)] hover:text-[var(--color-error)]"
+          onClick={onRemove}
+          aria-label="Remove expression"
+          title="Remove expression"
+        >
+          <Trash2 className="size-4" aria-hidden />
+        </Button>
+      </div>
+
+      <div>
+        <p className="text-xs font-medium text-[var(--color-text-muted)]">
+          Available tokens
+        </p>
+        <p className="mt-0.5 text-xs text-[var(--color-text-subtle)]">
+          Click a token to insert it at the caret.
+        </p>
+        {tokens.length === 0 ? (
+          <p className="mt-2 text-xs text-[var(--color-text-muted)]">
+            {tokensEmptyMessage}
+          </p>
+        ) : (
+          <ul className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+            {tokens.map((token) => (
+              <li key={token.value}>
+                <button
+                  type="button"
+                  className="rounded border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] px-2 py-1 font-mono text-xs text-[var(--color-text)] hover:border-[var(--color-border)] hover:bg-[var(--color-surface)]"
+                  onClick={() => insertToken(token.value)}
+                  title={`Insert ${token.label}`}
+                >
+                  {token.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
@@ -155,6 +209,7 @@ function FilterNodeList({
   rightLabel,
   leftPlaceholder = "alias.column",
   expressionPlaceholder = "alias.column > 0",
+  expressionTokensEmptyMessage = "No tokens in scope yet.",
 }: FilterBuilderProps) {
   const { left, right } = resolveColumnOptions({
     columnOptions,
@@ -198,6 +253,8 @@ function FilterNodeList({
               key={node.id}
               expression={node}
               placeholder={expressionPlaceholder}
+              tokens={left}
+              tokensEmptyMessage={expressionTokensEmptyMessage}
               onChange={(expression) => updateNode(node.id, () => expression)}
               onRemove={() => removeNode(node.id)}
             />
@@ -219,6 +276,7 @@ function FilterNodeList({
               rightLabel,
               leftPlaceholder,
               expressionPlaceholder,
+              expressionTokensEmptyMessage,
             }}
           />
         );
@@ -277,6 +335,7 @@ export function FilterBuilder({
   rightLabel,
   leftPlaceholder,
   expressionPlaceholder,
+  expressionTokensEmptyMessage,
 }: FilterBuilderProps) {
   const { left } = resolveColumnOptions({
     columnOptions,
@@ -305,6 +364,7 @@ export function FilterBuilder({
           rightLabel={rightLabel}
           leftPlaceholder={leftPlaceholder}
           expressionPlaceholder={expressionPlaceholder}
+          expressionTokensEmptyMessage={expressionTokensEmptyMessage}
         />
       </div>
     );
@@ -322,6 +382,7 @@ export function FilterBuilder({
       rightLabel={rightLabel}
       leftPlaceholder={leftPlaceholder}
       expressionPlaceholder={expressionPlaceholder}
+      expressionTokensEmptyMessage={expressionTokensEmptyMessage}
     />
   );
 }

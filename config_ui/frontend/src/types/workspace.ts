@@ -8,8 +8,8 @@ export const VIEWPORT_SECTION_IDS = [
   "pre-filters",
   "joins",
   "derivations",
-  "post-filters",
   "mapping",
+  "post-filters",
 ] as const;
 
 export type ViewportSectionId = (typeof VIEWPORT_SECTION_IDS)[number];
@@ -20,14 +20,15 @@ export type ViewportSectionDef = {
   implementationStep: number;
 };
 
+/** Navigator order (step 40): Mapping before Post-filters. */
 export const VIEWPORT_SECTIONS: ViewportSectionDef[] = [
   { id: "target", title: "Target", implementationStep: 7 },
   { id: "sources", title: "Sources", implementationStep: 8 },
   { id: "pre-filters", title: "Pre-filters", implementationStep: 9 },
   { id: "joins", title: "Joins", implementationStep: 10 },
   { id: "derivations", title: "Derivations", implementationStep: 11 },
+  { id: "mapping", title: "Mapping", implementationStep: 13 },
   { id: "post-filters", title: "Post-filters", implementationStep: 12 },
-  { id: "mapping", title: "Mapping grid", implementationStep: 13 },
 ];
 
 export type BlueprintSummary = Pick<

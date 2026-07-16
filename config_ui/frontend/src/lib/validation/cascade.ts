@@ -211,6 +211,35 @@ function scanBlueprint(
     );
   }
 
+  // Additional included sources without a join yet (pending pre-filters).
+  for (const sourceFileId of blueprint.sources.includedSourceFileIds) {
+    if (sourceFileId === rootId) {
+      continue;
+    }
+    if (blueprint.joins.some((join) => join.sourceFileId === sourceFileId)) {
+      continue;
+    }
+    const file = resolveSourceFile(sourceFiles, sourceFileId);
+    const alias = file?.alias.trim() ?? "";
+    const pending = (blueprint.pendingSourcePreFilters ?? {})[sourceFileId] ?? [];
+    if (!pending.length) {
+      continue;
+    }
+    const pendingColumns = columnSet(
+      file && alias
+        ? qualifiedColumnOptions(alias, file.columns).map((o) => o.value)
+        : [],
+    );
+    scanFilterNodes(
+      pending,
+      pendingColumns,
+      pendingColumns,
+      blueprint,
+      "pre-filters",
+      issues,
+    );
+  }
+
   blueprint.joins.forEach((join, joinIndex) => {
     const file = resolveSourceFile(sourceFiles, join.sourceFileId);
     if (!join.sourceFileId || !file) {

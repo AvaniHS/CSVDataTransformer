@@ -102,6 +102,10 @@ describe("compileWorkspaceToEngineConfig", () => {
     const keys = Object.keys(blueprint);
     expect(keys.indexOf("mappings")).toBeLessThan(keys.indexOf("post_filters"));
 
+    expect(blueprint.post_filters).toEqual([
+      { type: "expression", value: "employee_id.notna()" },
+    ]);
+
     expect(blueprint).toMatchObject({
       sequence_order: 1,
       blueprint_id: "bp_direct_one_source_one_target",

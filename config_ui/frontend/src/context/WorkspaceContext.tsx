@@ -40,7 +40,13 @@ import {
 } from "@/lib/mappings";
 import { updateBlueprintPostFilters } from "@/lib/postFilters";
 import { updateBlueprintRootPreFilters } from "@/lib/preFilters";
-import { updateBlueprintJoin, updateBlueprintJoins } from "@/lib/joins/mutations";
+import {
+  clonePendingSourcePreFilters,
+  rewriteFilterAlias,
+  withPendingSourcePreFilters,
+} from "@/lib/preFilters/panels";
+import { updateBlueprintJoin } from "@/lib/joins/mutations";
+import { resolveSourceFile } from "@/lib/joins/scope";
 import { updateBlueprintSources } from "@/lib/sources";
 import { updateBlueprintTarget } from "@/lib/target";
 import {
@@ -100,6 +106,10 @@ type WorkspaceContextValue = {
   updateRootAlias: (alias: string) => void;
   setSourceIncluded: (sourceFileId: string, included: boolean) => void;
   updateRootPreFilters: (
+    updater: (filters: FilterNode[]) => FilterNode[],
+  ) => void;
+  updatePendingSourcePreFilters: (
+    sourceFileId: string,
     updater: (filters: FilterNode[]) => FilterNode[],
   ) => void;
   saveJoin: (join: BlueprintJoin, joinIndex: number) => void;
@@ -188,7 +198,12 @@ export function WorkspaceProvider({
 
   const hydrateWorkspace = useCallback((workspace: WorkspaceSnapshot) => {
     setMetadata(workspace.metadata ?? DEFAULT_SESSION_METADATA);
-    setBlueprints(workspace.blueprints ?? []);
+    setBlueprints(
+      (workspace.blueprints ?? []).map((blueprint) => ({
+        ...blueprint,
+        pendingSourcePreFilters: blueprint.pendingSourcePreFilters ?? {},
+      })),
+    );
     setActiveBlueprintId(
       workspace.activeBlueprintId ||
         workspace.blueprints?.[0]?.id ||
@@ -258,6 +273,9 @@ export function WorkspaceProvider({
       duplicate.target = cloneTargetConfig(source.target);
       duplicate.sources = cloneSourcesConfig(source.sources);
       duplicate.rootPreFilters = cloneFilterNodes(source.rootPreFilters);
+      duplicate.pendingSourcePreFilters = clonePendingSourcePreFilters(
+        source.pendingSourcePreFilters,
+      );
       duplicate.joins = cloneJoins(source.joins);
       duplicate.derivations = cloneDerivations(source.derivations);
       duplicate.postFilters = cloneFilterNodes(source.postFilters);
@@ -500,9 +518,25 @@ export function WorkspaceProvider({
   const setSourceIncluded = useCallback(
     (sourceFileId: string, included: boolean) => {
       setBlueprints((current) =>
-        updateBlueprintSources(current, activeBlueprintId, (sources) =>
-          withSourceIncluded(sources, sourceFileId, included),
-        ),
+        current.map((blueprint) => {
+          if (blueprint.id !== activeBlueprintId) {
+            return blueprint;
+          }
+          const sources = withSourceIncluded(
+            blueprint.sources,
+            sourceFileId,
+            included,
+          );
+          let pending = blueprint.pendingSourcePreFilters ?? {};
+          if (!included) {
+            pending = withPendingSourcePreFilters(pending, sourceFileId, []);
+          }
+          return {
+            ...blueprint,
+            sources,
+            pendingSourcePreFilters: pending,
+          };
+        }),
       );
     },
     [activeBlueprintId],
@@ -517,32 +551,24 @@ export function WorkspaceProvider({
     [activeBlueprintId],
   );
 
-  const saveJoin = useCallback(
-    (join: BlueprintJoin, joinIndex: number) => {
+  const updatePendingSourcePreFilters = useCallback(
+    (
+      sourceFileId: string,
+      updater: (filters: FilterNode[]) => FilterNode[],
+    ) => {
       setBlueprints((current) =>
         current.map((blueprint) => {
           if (blueprint.id !== activeBlueprintId) {
             return blueprint;
           }
-
-          const joins = [...blueprint.joins];
-          const existingIndex = joins.findIndex((entry) => entry.id === join.id);
-
-          if (existingIndex >= 0) {
-            joins[existingIndex] = join;
-          } else if (joinIndex >= 0 && joinIndex <= joins.length) {
-            joins.splice(joinIndex, 0, join);
-          } else {
-            joins.push(join);
-          }
-
+          const pending = blueprint.pendingSourcePreFilters ?? {};
+          const currentFilters = pending[sourceFileId] ?? [];
           return {
             ...blueprint,
-            joins,
-            sources: withSourceIncluded(
-              blueprint.sources,
-              join.sourceFileId,
-              true,
+            pendingSourcePreFilters: withPendingSourcePreFilters(
+              pending,
+              sourceFileId,
+              updater(currentFilters),
             ),
           };
         }),
@@ -551,15 +577,103 @@ export function WorkspaceProvider({
     [activeBlueprintId],
   );
 
+  const saveJoin = useCallback(
+    (join: BlueprintJoin, joinIndex: number) => {
+      setBlueprints((current) =>
+        current.map((blueprint) => {
+          if (blueprint.id !== activeBlueprintId) {
+            return blueprint;
+          }
+
+          const pending = blueprint.pendingSourcePreFilters ?? {};
+          const pendingFilters = pending[join.sourceFileId] ?? [];
+          const file = resolveSourceFile(sourceFiles, join.sourceFileId);
+          const sessionAlias = file?.alias.trim() ?? "";
+          const joinAlias = join.alias.trim();
+
+          let nextJoin = join;
+          if (
+            join.preFilters.length === 0 &&
+            pendingFilters.length > 0
+          ) {
+            nextJoin = {
+              ...join,
+              preFilters: rewriteFilterAlias(
+                pendingFilters,
+                sessionAlias,
+                joinAlias,
+              ),
+            };
+          }
+
+          const joins = [...blueprint.joins];
+          const existingIndex = joins.findIndex((entry) => entry.id === nextJoin.id);
+
+          if (existingIndex >= 0) {
+            joins[existingIndex] = nextJoin;
+          } else if (joinIndex >= 0 && joinIndex <= joins.length) {
+            joins.splice(joinIndex, 0, nextJoin);
+          } else {
+            joins.push(nextJoin);
+          }
+
+          return {
+            ...blueprint,
+            joins,
+            sources: withSourceIncluded(
+              blueprint.sources,
+              nextJoin.sourceFileId,
+              true,
+            ),
+            pendingSourcePreFilters: withPendingSourcePreFilters(
+              pending,
+              nextJoin.sourceFileId,
+              [],
+            ),
+          };
+        }),
+      );
+    },
+    [activeBlueprintId, sourceFiles],
+  );
+
   const deleteJoin = useCallback(
     (joinId: string) => {
       setBlueprints((current) =>
-        updateBlueprintJoins(current, activeBlueprintId, (joins) =>
-          joins.filter((join) => join.id !== joinId),
-        ),
+        current.map((blueprint) => {
+          if (blueprint.id !== activeBlueprintId) {
+            return blueprint;
+          }
+          const removed = blueprint.joins.find((join) => join.id === joinId);
+          if (!removed) {
+            return blueprint;
+          }
+          const joins = blueprint.joins.filter((join) => join.id !== joinId);
+          const pending = blueprint.pendingSourcePreFilters ?? {};
+          const file = resolveSourceFile(sourceFiles, removed.sourceFileId);
+          const sessionAlias = file?.alias.trim() ?? "";
+          const preserved =
+            removed.preFilters.length > 0
+              ? rewriteFilterAlias(
+                  removed.preFilters,
+                  removed.alias.trim(),
+                  sessionAlias || removed.alias.trim(),
+                )
+              : [];
+
+          return {
+            ...blueprint,
+            joins,
+            pendingSourcePreFilters: withPendingSourcePreFilters(
+              pending,
+              removed.sourceFileId,
+              preserved,
+            ),
+          };
+        }),
       );
     },
-    [activeBlueprintId],
+    [activeBlueprintId, sourceFiles],
   );
 
   const updateJoinPreFilters = useCallback(
@@ -846,6 +960,7 @@ export function WorkspaceProvider({
       updateRootAlias,
       setSourceIncluded,
       updateRootPreFilters,
+      updatePendingSourcePreFilters,
       saveJoin,
       deleteJoin,
       updateJoinPreFilters,
@@ -906,6 +1021,7 @@ export function WorkspaceProvider({
       updateRootAlias,
       setSourceIncluded,
       updateRootPreFilters,
+      updatePendingSourcePreFilters,
       saveJoin,
       deleteJoin,
       updateJoinPreFilters,

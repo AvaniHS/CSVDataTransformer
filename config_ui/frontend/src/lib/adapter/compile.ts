@@ -1,6 +1,7 @@
 import { castUiToEngine, quoteConstantLiteral } from "@/lib/adapter/cast";
 import { adaptDerivation } from "@/lib/adapter/derivations";
 import { adaptFilterNodes } from "@/lib/adapter/filters";
+import { adaptPostFilterNodes } from "@/lib/adapter/postFilters";
 import type { Blueprint } from "@/lib/blueprints";
 import { resolveSourceFile } from "@/lib/joins/scope";
 import {
@@ -116,7 +117,7 @@ function adaptBlueprint(
     pre_filters: adaptFilterNodes(blueprint.rootPreFilters),
     derivations,
     mappings,
-    post_filters: adaptFilterNodes(blueprint.postFilters),
+    post_filters: adaptPostFilterNodes(blueprint.postFilters),
   };
 }
 

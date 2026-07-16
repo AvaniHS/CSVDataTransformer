@@ -24,6 +24,12 @@ export type Blueprint = {
   sources: BlueprintSourcesConfig;
   /** Root-table pre-filters — maps to `blueprint.pre_filters`. */
   rootPreFilters: FilterNode[];
+  /**
+   * Pre-filters for included (non-root) sources that do not yet have a join.
+   * Keyed by session source file id. Attached to `joins[].preFilters` on join
+   * create / moved back when a join is deleted (step 39).
+   */
+  pendingSourcePreFilters: Record<string, FilterNode[]>;
   /** Sequential joins — maps to `sources.joins[]`. */
   joins: BlueprintJoin[];
   /** Calculated fields — maps to `derivations[]`. */
@@ -51,6 +57,7 @@ export function createBlueprint(label?: string): Blueprint {
     target: defaultBlueprintTargetConfig(),
     sources: defaultBlueprintSourcesConfig(),
     rootPreFilters: [],
+    pendingSourcePreFilters: {},
     joins: [],
     derivations: [],
     postFilters: [],
