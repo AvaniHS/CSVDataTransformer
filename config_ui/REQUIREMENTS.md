@@ -3,9 +3,9 @@
 
 | Field         | Value                                                  |
 | ------------- | ------------------------------------------------------ |
-| Version       | 0.8                                                    |
-| Status        | **Phase 1** — unified specification                    |
-| Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.6 |
+| Version       | 0.9                                                    |
+| Status        | **Phase 1 complete** — engine Phase 9 alignment pending |
+| Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.7 (Phase 9 in progress) |
 
 
 ---
@@ -447,7 +447,7 @@ Config UI must not put SQL `CASE` / free-form expressions on join ON. Pre-join k
 | Scope | Auto | **Upstream only:** `root_table` + preceding joins (`joins[0..n-1]`). No columns from the table **being joined** in this step |
 | Reference form | Token pool | Qualified `alias.column` e.g. `c.effective_venture_id` — same style as other wizard tokens |
 
-**Export (step 49):** emit provisional blueprint field `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / REGEXP fields) **after** `pre_filters`, **not** inside `joins[].conditions` or post-join `derivations[]`. Omit when empty (G0-safe). Join ON references the materialized output column only. Final schema name TBD — see §10.2 item 4 (G0 fails while `additionalProperties: false` rejects the field).
+**Export (step 49 / 56):** emit blueprint field `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / REGEXP / CASE fields) **after** `pre_filters`, **not** inside `joins[].conditions` or post-join `derivations[]`. Omit when empty. Join ON references the materialized `{root_alias}.{variable_name}` only. **Official contract:** parent [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) §2.3.5 / Phase **9.21** (schema + runtime accept the field).
 
 **Builder modes (parity with derivations where applicable):**
 
@@ -592,7 +592,7 @@ Calculated fields after joins, before mapping. Opened via modal or inline panel.
 - Visual → Advanced: serialize visual state to text when possible.
 - Advanced → Visual: confirm *"Switching back to Visual Builder may overwrite your custom advanced query. Proceed?"*
 
-Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REGEXP_REPLACE` per parent §2.3.5).
+Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REGEXP_REPLACE` per parent §2.3.6).
 
 #### 5.3.7 Post-filters
 
@@ -711,8 +711,8 @@ The UI may use simplified labels; the adapter must emit **sample-compatible** en
 |---|---|
 | Source column | `source_type: DIRECT`, `source_value: "{alias}.{column}"` |
 | Derived column | `source_type: DERIVED`, `source_value: "deriv.{variable_name}"` |
-| Hard-coded value | `source_type: CONSTANT` → adapter maps to engine-legal constant (e.g. `EXPRESSION` literal per parent §2.3.6) |
-| Visual derivation ops | `derivations[].transform_type` + fields per parent §2.3.5 |
+| Hard-coded value | `source_type: CONSTANT` → adapter maps to engine-legal constant (e.g. `EXPRESSION` literal per parent §2.3.7) |
+| Visual derivation ops | `derivations[].transform_type` + fields per parent §2.3.6 |
 | `cast_to` shorthand | `str`, `int64`, `float64`, `datetime64[ns]` |
 | Connections | Auto-generate `LOCAL_FILE_DIRECTORY` entry with uploaded `file_name` refs |
 | Join pre_filters | `joins[].pre_filters` with that join’s `alias.column` only |
@@ -762,24 +762,24 @@ Prefix `/api/v1/`. Exact paths may change at implementation.
 
 | Source | Role for Config UI |
 | ------ | ------------------ |
-| [`sampleConfig.json`](../sampleConfig.json) | Primary structure: connections, blueprints, aliases, join ON `alias.column`, DIRECT mappings, empty filter arrays |
-| Other engine samples (e.g. `samples/manual_advanced`) | Feature examples when `sampleConfig.json` leaves a field empty (e.g. post-filter expression on a target column) |
+| [`sampleConfig.json`](../sampleConfig.json) | **Primary sample (Option A)** — five blueprints in one file (direct + advanced + source-split); parent Appendix A |
+| Other engine samples (e.g. `samples/manual_advanced`) | Secondary feature examples; not the primary UI contract |
 | [`schema/config.schema.json`](../schema/config.schema.json) | Structural validity |
 
 If a wizard capability is **not** demonstrated in samples, either (a) adapt export to the closest sample shape inside `config_ui/`, or (b) record it under §10.2 — do not change the engine from UI work.
 
-### 10.2 Open items for transformer context (separate discussion)
+### 10.2 Engine contract items (Phase 9 — resolved)
 
-Keep these out of Config UI implementation PRs until clarified with the transformer/engine track:
+Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Items **1–5** below are **resolved** by the engine (confirmed in parent **9.21**). Official pre-join field: `pre_join_derivations[]`. Config UI follow-ups **57–60** (sample re-bind, dual post-filter export, dialect freeze) remain on the checklist as needed.
 
-1. **Post-filter predicates** — Are `{ left, operator, right, right_type }` on unqualified target columns officially supported end-to-end, or is **expression-only** the supported form for `post_filters`? (Samples show expression only.)
-2. **Post-filter meaning** — Confirm pipeline: after mappings on target columns only — not a post-join multi-alias working set. Cross-table filters before map → source/join `pre_filters`.
-3. **Filter expression dialect** — Freeze authoring form in config JSON: `alias.column` vs physical `alias__column` in expression `value` strings (docs/samples disagree in places). Config UI will emit sample-style `alias.column` / bare target names until clarified.
-4. **Pre-join computed keys (Option A — steps 46–50)** — Engine must materialize upstream computed columns **before** merge (e.g. `CASE WHEN venture_id IS NULL OR venture_id = 0 THEN 1 ELSE venture_id` → `c.effective_venture_id`, then join ON `c.effective_venture_id == v.id`).
-   - **Provisional Config UI export field (step 49):** blueprint-level `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / `REGEXP_REPLACE` fields). Emitted **after** `pre_filters`, **separate from** `sources.joins[].conditions` and post-join `derivations[]`. Omitted when empty so existing G0/schema still passes.
-   - **Schema gap:** `schema/config.schema.json` blueprint `additionalProperties: false` — configs **with** pre-join keys will fail G0 until the engine/schema adds `pre_join_derivations`. Do not invent CASE-on-ON JSON.
-5. **Expression join ON** — Whether free-form expression is allowed on join conditions (today: predicates/groups only; merge needs column==column). **Superseded for CASE-like keys by item 4** — prefer pre-join keys over expression ON.
-6. **Anything else** the UI wants that never appears in engine samples — list here before inventing JSON shapes.
+| # | Topic | Decision / status |
+| - | ----- | ----------------- |
+| 1 | **Post-filter predicates** | **Resolved** (engine **9.4**) — nested predicate/group **and** expression on unqualified target columns. Sample A.3 demonstrates both. UI dual export: checklist **58**. |
+| 2 | **Post-filter meaning** | **Resolved** (engine **9.4**) — after mappings on **target** columns only. Cross-table → source/join `pre_filters`. |
+| 3 | **Filter expression dialect** | **Resolved** (engine **9.4** + samples) — prefer `alias.column` (pre) / bare target names (post). UI freeze emit: checklist **59**. |
+| 4 | **Pre-join computed keys** | **Resolved** (engine **9.1** / **9.6–9.9** / **9.21**) — official field `pre_join_derivations[]` after `pre_filters`, before joins; schema + runtime accept it. UI export is first-class (checklist **56**). |
+| 5 | **Expression join ON** | **Resolved / rejected** (engine **9.2–9.3**) — predicates/groups only; CASE-like keys via `pre_join_derivations`. |
+| 6 | **Kitchen-sink sample** | **Resolved / shipped** — [`sampleConfig.json`](../sampleConfig.json) Option A catalog is the primary UI contract. |
 
 ---
 
@@ -930,7 +930,7 @@ Pre-join computed keys (§5.3.4, Option A) — **Config UI + §10.2 engine contr
 - [x] **48.** **Join ON references pre-join keys** — Match columns / Compound left operands include pre-join key outputs; ON summary shows computed key; cascade errors on missing or out-of-order refs (§5.3.4, §5.3.5).
   *Test:* join `c.effective_venture_id == v.id`; broken ref blocks Save; summary readable on Joins list.
 
-- [x] **49.** **Export adapter + hydrator (provisional shape)** — emit pre-join keys separate from `joins[].conditions` and post-join `derivations[]`; document field name in §10.2 until engine confirms; round-trip for UI-supported subset; **no** `csv_data_transformer/` edits in Config UI PR (§5.3.4, §10.2 item 4).
+- [x] **49.** **Export adapter + hydrator** — emit pre-join keys as `pre_join_derivations[]` separate from `joins[].conditions` and post-join `derivations[]`; round-trip for UI-supported subset (§5.3.4, §10.2 item 4). **Promoted to official contract in step 56 / parent 9.21.**
   *Test:* export contains pre-join key definition + simple join equality; downloaded JSON does not put CASE on ON; hydrator restores wizard state.
 
 - [x] **50.** **Demote null/zero helper → pre-join key recipe** — recipe “Null or zero → default” opens Pre-join key builder with CASE_WHEN starter; remove or hide standalone Null/zero → default join mode; update Join ON copy to point users to Pre-join keys (§5.3.4, §5.3.5).
@@ -954,6 +954,23 @@ Resizable shell panels (§4.4) — Cursor-style drag dividers for Blueprints sid
 
 - [x] **55.** **Resizable step navigator** — step rail width drag-resizable vs step body (§4.3, §4.4).
   *Test:* drag navigator wider; step body still scrolls; preference survives refresh in-session.
+
+Engine Phase 9 alignment (§10.2) — parent **9.6–9.9** / **9.13** / **9.20–9.21** landed (`pre_join_derivations` official; Option A sample shipped):
+
+- [x] **56.** **Promote pre-join keys to official contract** — drop “provisional / omit for G0” language; export allowed when keys exist; G0 via engine schema passes; §5.3.4 + step **49** notes updated (§10.2 item 4 / parent **9.21**).
+  *Test:* export config with `pre_join_derivations` + simple ON → `validate` against parent schema succeeds; hydrator round-trips.
+
+- [ ] **57.** **Re-bind sample contract to expanded `sampleConfig.json`** — primary examples include nested join ON, nested pre/post filters, CASE/`LIKE` derivations, use cases C/D (§1, §10.1, engine **9.13**).
+  *Test:* Load/import kitchen-sink sample blueprints into UI without inventing fields; preview JSON matches sample shape.
+
+- [ ] **58.** **Post-filter dual export** — allow predicate/group **and** expression forms on target columns per engine **9.4** / sample (supersede step **42** expression-only preference when samples show both) (§5.3.7, §10.2 item 1).
+  *Test:* export one nested group post-filter and one expression post-filter; both validate.
+
+- [ ] **59.** **Freeze filter expression dialect** — emit `alias.column` (pre) / bare target names (post) consistently with Phase 9 samples; no `alias__column` in downloaded JSON (§10.2 item 3).
+  *Test:* expression token insert + export matches expanded sample dialect.
+
+- [ ] **60.** **Acceptance re-check vs kitchen-sink** — re-run acceptance **19–25** / **20** (compound ON) against expanded sample; confirm pre-join key stakeholder path (null/zero → default → Match columns) end-to-end in UI (§5.3.4, engine **9.20**).
+  *Test:* build stakeholder venture-style join in UI → export → parent `validate` + `run` succeeds.
 
 ### Acceptance (19–30)
 

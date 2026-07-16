@@ -20,11 +20,25 @@ SAMPLE_CONFIG = PROJECT_ROOT / "sampleConfig.json"
 def test_load_sample_config_success() -> None:
     config = JsonConfigReader().read(SAMPLE_CONFIG)
     assert config.migration_id == "mig_direct_mapping_demo_2026"
-    assert len(config.blueprints) == 2
-    assert collect_required_source_files(config) == {"employees.csv", "departments.csv"}
+    assert len(config.blueprints) == 5
+    assert [bp.blueprint_id for bp in config.blueprints] == [
+        "bp_direct_one_source_one_target",
+        "bp_direct_two_sources_one_target",
+        "bp_advanced_multi_source_transforms",
+        "bp_split_employees_active",
+        "bp_split_employees_directory",
+    ]
+    assert collect_required_source_files(config) == {
+        "employees.csv",
+        "departments.csv",
+        "locations.csv",
+    }
     assert collect_output_files(config) == [
         "employees_export.csv",
         "employees_with_department.csv",
+        "employees_enriched.csv",
+        "employees_active.csv",
+        "employees_directory.csv",
     ]
 
 
@@ -107,6 +121,67 @@ def test_invalid_operator_in_join_fails_semantics(tmp_path: Path) -> None:
 def test_validate_config_schema_dict_rejects_non_object() -> None:
     with pytest.raises(ConfigValidationError):
         validate_config_schema_dict([])
+
+
+def test_schema_accepts_pre_join_derivations() -> None:
+    """Phase 9.6 — blueprint.pre_join_derivations reuses derivation $defs."""
+    data = json.loads(SAMPLE_CONFIG.read_text(encoding="utf-8"))
+    data["blueprints"][0]["pre_join_derivations"] = [
+        {
+            "variable_name": "effective_department_id",
+            "transform_type": "CASE",
+            "branches": [
+                {
+                    "when": {
+                        "logic": "OR",
+                        "conditions": [
+                            {"left": "emp.department_id", "operator": "IS_NULL"},
+                            {
+                                "left": "emp.department_id",
+                                "operator": "==",
+                                "right": 0,
+                                "right_type": "literal",
+                            },
+                        ],
+                    },
+                    "then": 1,
+                }
+            ],
+            "else": "emp.department_id",
+        },
+        {
+            "variable_name": "dept_key_doubled",
+            "transform_type": "EXPRESSION",
+            "expression": "emp.department_id * 2",
+        },
+        {
+            "variable_name": "phone_digits",
+            "transform_type": "REGEXP_REPLACE",
+            "source": "emp.email",
+            "pattern": "[^0-9]",
+            "replacement": "",
+        },
+    ]
+    validate_config_schema_dict(data)
+
+
+def test_schema_rejects_expression_filter_in_pre_join_derivations() -> None:
+    data = json.loads(SAMPLE_CONFIG.read_text(encoding="utf-8"))
+    data["blueprints"][0]["pre_join_derivations"] = [
+        {"type": "expression", "value": "emp__id > 0"},
+    ]
+    with pytest.raises(ConfigValidationError) as exc_info:
+        validate_config_schema_dict(data)
+    assert exc_info.value.gate == "G0"
+
+
+def test_load_config_with_empty_pre_join_derivations(tmp_path: Path) -> None:
+    data = json.loads(SAMPLE_CONFIG.read_text(encoding="utf-8"))
+    data["blueprints"][0]["pre_join_derivations"] = []
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    config = JsonConfigReader().read(path)
+    assert config.blueprints[0].pre_join_derivations == []
 
 
 def test_join_pre_filters_accept_valid_alias(tmp_path: Path) -> None:

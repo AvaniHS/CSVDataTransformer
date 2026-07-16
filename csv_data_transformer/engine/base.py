@@ -16,6 +16,16 @@ class ExecutionEngine(ABC):
         """Apply pre-join filters."""
 
     @abstractmethod
+    def apply_pre_join_derivations(
+        self,
+        df: pd.DataFrame,
+        derivations: list[Any],
+        *,
+        root_alias: str,
+    ) -> pd.DataFrame:
+        """Evaluate pre-join keys on the root frame as ``{root_alias}__{variable_name}``."""
+
+    @abstractmethod
     def apply_join(
         self,
         left: pd.DataFrame,
@@ -27,7 +37,7 @@ class ExecutionEngine(ABC):
 
     @abstractmethod
     def apply_derivations(self, df: pd.DataFrame, derivations: list[Any]) -> pd.DataFrame:
-        """Evaluate sequential derivations."""
+        """Evaluate sequential post-join derivations (``deriv__*`` namespace)."""
 
     @abstractmethod
     def apply_mappings(self, df: pd.DataFrame, mappings: list[Any]) -> pd.DataFrame:

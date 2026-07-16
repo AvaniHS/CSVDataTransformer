@@ -1,4 +1,4 @@
-"""Assembler + hydrator for provisional pre_join_derivations (step 49)."""
+"""Assembler + hydrator for official pre_join_derivations (steps 49 / 56)."""
 
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def test_assemble_emits_pre_join_derivations_not_case_on_on() -> None:
     assert "CASE WHEN" not in str(blueprint["sources"]["joins"][0]["conditions"])
 
 
-def test_hydrate_restores_pre_join_keys_from_provisional_field() -> None:
+def test_hydrate_restores_pre_join_keys_from_engine_field() -> None:
     config = assemble_engine_config(_workspace_with_pre_join_key())
     workspace = hydrate_workspace_from_config(config)
     keys = workspace["blueprints"][0]["preJoinKeys"]

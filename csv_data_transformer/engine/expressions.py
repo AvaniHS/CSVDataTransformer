@@ -111,6 +111,7 @@ def evaluate_case_derivation(
     df: pd.DataFrame,
     derivation: CaseDerivation,
     *,
+    phase: str = "derivations",
     blueprint_id: str | None = None,
 ) -> pd.Series:
     """Evaluate a CASE derivation as nested np.where calls."""
@@ -122,7 +123,7 @@ def evaluate_case_derivation(
         result = resolve_operand(
             df,
             derivation.else_value,
-            phase="derivations",
+            phase=phase,
             blueprint_id=blueprint_id,
         )
 
@@ -131,7 +132,7 @@ def evaluate_case_derivation(
         then_value = resolve_operand(
             df,
             branch.then,
-            phase="derivations",
+            phase=phase,
             blueprint_id=blueprint_id,
         )
         result = pd.Series(np.where(mask, then_value, result), index=df.index)

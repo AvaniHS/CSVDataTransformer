@@ -24,7 +24,7 @@
     {
       "sequence_order": 1,
       "blueprint_id": "<reference_blueprint_id>",
-      "comment": "REFERENCE BLUEPRINT — demonstrates every supported section. Root pre_filters (below) run before joins; joins[].pre_filters run after join read, before merge. See docs/CONFIG_TEMPLATE.md.",
+      "comment": "REFERENCE BLUEPRINT — demonstrates every supported section. Order: pre_filters → pre_join_derivations → joins → derivations → mappings → post_filters. See docs/CONFIG_TEMPLATE.md and docs/REQUIREMENTS.md §2.3.5.",
 
       "sources": {
         "root_table": {
@@ -91,6 +91,35 @@
         {
           "type": "expression",
           "value": "<root_alias__column > 0>"
+        }
+      ],
+
+      "pre_join_derivations": [
+        {
+          "variable_name": "<effective_join_key>",
+          "transform_type": "CASE",
+          "comment": "Computed before joins. Materializes as {root_alias}.{variable_name} for merge-safe ON equality. Not deriv.*. See docs/REQUIREMENTS.md §2.3.5.",
+          "branches": [
+            {
+              "when": {
+                "logic": "OR",
+                "conditions": [
+                  {
+                    "left": "<root_alias.join_key>",
+                    "operator": "IS_NULL"
+                  },
+                  {
+                    "left": "<root_alias.join_key>",
+                    "operator": "==",
+                    "right": 0,
+                    "right_type": "literal"
+                  }
+                ]
+              },
+              "then": 1
+            }
+          ],
+          "else": "<root_alias.join_key>"
         }
       ],
 

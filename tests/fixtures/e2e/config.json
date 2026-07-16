@@ -22,7 +22,7 @@
     {
       "sequence_order": 1,
       "blueprint_id": "bp_direct_one_source_one_target",
-      "comment": "E2E fixture — 1 source CSV to 1 target CSV.",
+      "comment": "E2E fixture \u2014 Direct mapping only \u2014 1 source CSV \u2192 1 target CSV. No joins, filters, or derivations.",
       "target": {
         "connection_ref": "local_file_system",
         "file_name": "employees_export.csv"
@@ -36,6 +36,7 @@
         "joins": []
       },
       "pre_filters": [],
+      "pre_join_derivations": [],
       "derivations": [],
       "post_filters": [],
       "mappings": [
@@ -72,7 +73,7 @@
     {
       "sequence_order": 2,
       "blueprint_id": "bp_direct_two_sources_one_target",
-      "comment": "E2E fixture — 2 source CSVs joined to 1 target CSV.",
+      "comment": "E2E fixture \u2014 Direct mapping only \u2014 2 source CSVs joined \u2192 1 target CSV. No filters or derivations.",
       "target": {
         "connection_ref": "local_file_system",
         "file_name": "employees_with_department.csv"
@@ -101,6 +102,7 @@
         ]
       },
       "pre_filters": [],
+      "pre_join_derivations": [],
       "derivations": [],
       "post_filters": [],
       "mappings": [
@@ -131,6 +133,379 @@
           "source_value": "dept.name",
           "cast_to": "str",
           "is_nullable": true
+        }
+      ]
+    },
+    {
+      "sequence_order": 3,
+      "blueprint_id": "bp_advanced_multi_source_transforms",
+      "comment": "E2E fixture \u2014 Kitchen-sink \u2014 root/join pre_filters, pre_join CASE key (Dave dept 0\u219210), nested ON post-merge, sequential joins, EXPRESSION/REGEXP/CASE derivations, mixed mappings, post-filter group + expression.",
+      "target": {
+        "connection_ref": "local_file_system",
+        "file_name": "employees_enriched.csv"
+      },
+      "sources": {
+        "root_table": {
+          "connection_ref": "local_file_system",
+          "file_name": "employees.csv",
+          "alias": "emp"
+        },
+        "joins": [
+          {
+            "join_type": "LEFT",
+            "connection_ref": "local_file_system",
+            "file_name": "departments.csv",
+            "alias": "dept",
+            "comment": "Merge on pre-join key; nested OR+LIKE applied as post-merge filters.",
+            "pre_filters": [
+              {
+                "left": "dept.name",
+                "operator": "IS_NOT_NULL"
+              }
+            ],
+            "conditions": [
+              {
+                "left": "emp.effective_department_id",
+                "operator": "==",
+                "right": "dept.id",
+                "right_type": "column"
+              },
+              {
+                "logic": "OR",
+                "conditions": [
+                  {
+                    "left": "dept.name",
+                    "operator": "LIKE",
+                    "right": "%Eng%",
+                    "right_type": "literal"
+                  },
+                  {
+                    "left": "dept.name",
+                    "operator": "LIKE",
+                    "right": "%Market%",
+                    "right_type": "literal"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "join_type": "INNER",
+            "connection_ref": "local_file_system",
+            "file_name": "locations.csv",
+            "alias": "loc",
+            "comment": "Second sequential join \u2014 site lookup by effective department id.",
+            "pre_filters": [
+              {
+                "left": "loc.city",
+                "operator": "LIKE",
+                "right": "%",
+                "right_type": "literal"
+              }
+            ],
+            "conditions": [
+              {
+                "left": "emp.effective_department_id",
+                "operator": "==",
+                "right": "loc.id",
+                "right_type": "column"
+              }
+            ]
+          }
+        ]
+      },
+      "pre_filters": [
+        {
+          "logic": "AND",
+          "conditions": [
+            {
+              "left": "emp.department_id",
+              "operator": "IS_NOT_NULL"
+            },
+            {
+              "logic": "OR",
+              "conditions": [
+                {
+                  "left": "emp.department_id",
+                  "operator": "IN",
+                  "right": [
+                    0,
+                    10,
+                    20,
+                    30
+                  ],
+                  "right_type": "literal"
+                },
+                {
+                  "left": "emp.first_name",
+                  "operator": "LIKE",
+                  "right": "A%",
+                  "right_type": "literal"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "expression",
+          "value": "emp.department_id >= 0"
+        }
+      ],
+      "pre_join_derivations": [
+        {
+          "variable_name": "effective_department_id",
+          "transform_type": "CASE",
+          "comment": "Null/zero department \u2192 default 10 before merge (no CASE-on-ON).",
+          "branches": [
+            {
+              "when": {
+                "logic": "OR",
+                "conditions": [
+                  {
+                    "left": "emp.department_id",
+                    "operator": "IS_NULL"
+                  },
+                  {
+                    "left": "emp.department_id",
+                    "operator": "==",
+                    "right": 0,
+                    "right_type": "literal"
+                  }
+                ]
+              },
+              "then": 10
+            }
+          ],
+          "else": "emp.department_id"
+        }
+      ],
+      "derivations": [
+        {
+          "variable_name": "dept_id_plus_zero",
+          "transform_type": "EXPRESSION",
+          "expression": "emp.effective_department_id + 0",
+          "comment": "EXPRESSION derivation over pre-join key."
+        },
+        {
+          "variable_name": "email_local",
+          "transform_type": "REGEXP_REPLACE",
+          "source": "emp.email",
+          "pattern": "@.*$",
+          "replacement": "",
+          "comment": "Local-part of email."
+        },
+        {
+          "variable_name": "dept_kind",
+          "transform_type": "CASE",
+          "comment": "CASE with LIKE / NOT_LIKE on joined department name.",
+          "branches": [
+            {
+              "when": {
+                "left": "dept.name",
+                "operator": "LIKE",
+                "right": "%Eng%",
+                "right_type": "literal"
+              },
+              "then": "engineering"
+            },
+            {
+              "when": {
+                "left": "dept.name",
+                "operator": "NOT_LIKE",
+                "right": "%Sales%",
+                "right_type": "literal"
+              },
+              "then": "non_sales"
+            }
+          ],
+          "else": "other"
+        }
+      ],
+      "post_filters": [
+        {
+          "logic": "OR",
+          "conditions": [
+            {
+              "left": "dept_kind",
+              "operator": "==",
+              "right": "engineering",
+              "right_type": "literal"
+            },
+            {
+              "left": "dept_kind",
+              "operator": "==",
+              "right": "non_sales",
+              "right_type": "literal"
+            }
+          ]
+        },
+        {
+          "type": "expression",
+          "value": "line_score >= 10"
+        }
+      ],
+      "mappings": [
+        {
+          "target_column": "employee_id",
+          "source_type": "DIRECT",
+          "source_value": "emp.id",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "employee_name",
+          "source_type": "DIRECT",
+          "source_value": "emp.full_name",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "department_name",
+          "source_type": "DIRECT",
+          "source_value": "dept.name",
+          "cast_to": "str",
+          "is_nullable": true
+        },
+        {
+          "target_column": "site_city",
+          "source_type": "DIRECT",
+          "source_value": "loc.city",
+          "cast_to": "str",
+          "is_nullable": true
+        },
+        {
+          "target_column": "dept_kind",
+          "source_type": "DERIVED",
+          "source_value": "deriv.dept_kind",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "email_local",
+          "source_type": "DERIVED",
+          "source_value": "deriv.email_local",
+          "cast_to": "str",
+          "is_nullable": true,
+          "default_value": "unknown"
+        },
+        {
+          "target_column": "line_score",
+          "source_type": "DERIVED",
+          "source_value": "deriv.dept_id_plus_zero",
+          "cast_to": "int64",
+          "is_nullable": false
+        },
+        {
+          "target_column": "source_system",
+          "source_type": "EXPRESSION",
+          "source_value": "'CSV_TRANSFORMER'",
+          "cast_to": "str",
+          "is_nullable": false
+        }
+      ]
+    },
+    {
+      "sequence_order": 4,
+      "blueprint_id": "bp_split_employees_active",
+      "comment": "E2E fixture \u2014 Use case D \u2014 same root as bp_split_employees_directory; keep 'active' rows (depts 10/20) \u2192 employees_active.csv.",
+      "target": {
+        "connection_ref": "local_file_system",
+        "file_name": "employees_active.csv"
+      },
+      "sources": {
+        "root_table": {
+          "connection_ref": "local_file_system",
+          "file_name": "employees.csv",
+          "alias": "emp"
+        },
+        "joins": []
+      },
+      "pre_filters": [
+        {
+          "left": "emp.department_id",
+          "operator": "IN",
+          "right": [
+            10,
+            20
+          ],
+          "right_type": "literal"
+        }
+      ],
+      "pre_join_derivations": [],
+      "derivations": [],
+      "post_filters": [],
+      "mappings": [
+        {
+          "target_column": "employee_id",
+          "source_type": "DIRECT",
+          "source_value": "emp.id",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "full_name",
+          "source_type": "DIRECT",
+          "source_value": "emp.full_name",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "email",
+          "source_type": "DIRECT",
+          "source_value": "emp.email",
+          "cast_to": "str",
+          "is_nullable": true
+        }
+      ]
+    },
+    {
+      "sequence_order": 5,
+      "blueprint_id": "bp_split_employees_directory",
+      "comment": "E2E fixture \u2014 Use case D \u2014 same root as bp_split_employees_active; directory column subset \u2192 employees_directory.csv.",
+      "target": {
+        "connection_ref": "local_file_system",
+        "file_name": "employees_directory.csv"
+      },
+      "sources": {
+        "root_table": {
+          "connection_ref": "local_file_system",
+          "file_name": "employees.csv",
+          "alias": "emp"
+        },
+        "joins": []
+      },
+      "pre_filters": [],
+      "pre_join_derivations": [],
+      "derivations": [],
+      "post_filters": [],
+      "mappings": [
+        {
+          "target_column": "employee_id",
+          "source_type": "DIRECT",
+          "source_value": "emp.id",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "first_name",
+          "source_type": "DIRECT",
+          "source_value": "emp.first_name",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "last_name",
+          "source_type": "DIRECT",
+          "source_value": "emp.last_name",
+          "cast_to": "str",
+          "is_nullable": false
+        },
+        {
+          "target_column": "department_id",
+          "source_type": "DIRECT",
+          "source_value": "emp.department_id",
+          "cast_to": "str",
+          "is_nullable": false
         }
       ]
     }

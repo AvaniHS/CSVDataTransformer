@@ -21,9 +21,14 @@ from csv_data_transformer.engine.base import ExecutionEngine
 from csv_data_transformer.engine.casting import cast_series, verify_not_all_null, verify_nullable_column
 from csv_data_transformer.engine.column_names import resolve_column_reference, to_derivation_column, to_physical_column
 from csv_data_transformer.engine.expressions import evaluate_case_derivation, evaluate_dataframe_expression
-from csv_data_transformer.engine.joins import extract_merge_key_columns, extract_post_merge_conditions, pandas_join_how
+from csv_data_transformer.engine.joins import (
+    assert_merge_key_columns_present,
+    extract_merge_key_columns,
+    extract_post_merge_conditions,
+    pandas_join_how,
+)
 from csv_data_transformer.engine.predicates import apply_dataframe_filters, evaluate_join_conditions
-from csv_data_transformer.exceptions import TransformError
+from csv_data_transformer.exceptions import ErrorDetail, TransformError
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +51,41 @@ class PandasExecutionEngine(ExecutionEngine):
         rows_before = len(df)
         result = apply_dataframe_filters(df, filters)
         logger.info(
-            "Applied pre-filters blueprint_id=%s rows_before=%s rows_after=%s",
+            "Applied pre-filters blueprint_id=%s rows_before=%s rows_after=%s rows_removed=%s",
             self.blueprint_id,
             rows_before,
+            len(result),
+            rows_before - len(result),
+        )
+        return result
+
+    def apply_pre_join_derivations(
+        self,
+        df: pd.DataFrame,
+        derivations: list[Any],
+        *,
+        root_alias: str,
+    ) -> pd.DataFrame:
+        """Materialize join keys as ``{root_alias}__{variable_name}`` before merges."""
+        if not derivations:
+            return df
+
+        result = df.copy()
+        for derivation in derivations:
+            coerced = _coerce_derivation(derivation)
+            target_column = to_physical_column(root_alias, coerced.variable_name)
+            result = self._apply_derivation(
+                result,
+                coerced,
+                target_column=target_column,
+                phase="pre_join_derivations",
+            )
+
+        logger.info(
+            "Applied pre-join derivations blueprint_id=%s root_alias=%s count=%s rows=%s",
+            self.blueprint_id,
+            root_alias,
+            len(derivations),
             len(result),
         )
         return result
@@ -61,22 +98,61 @@ class PandasExecutionEngine(ExecutionEngine):
         conditions: list[Any],
     ) -> pd.DataFrame:
         join_conditions = _coerce_join_conditions(conditions)
-        left_on, right_on = extract_merge_key_columns(join_conditions)
-        how = pandas_join_how(join_type)
+        try:
+            left_on, right_on = extract_merge_key_columns(join_conditions)
+            how = pandas_join_how(join_type)
+            assert_merge_key_columns_present(
+                left,
+                right,
+                left_on,
+                right_on,
+                blueprint_id=self.blueprint_id,
+            )
+        except TransformError as exc:
+            if exc.blueprint_id is None:
+                exc.blueprint_id = self.blueprint_id
+            raise
 
-        merged = pd.merge(left, right, left_on=left_on, right_on=right_on, how=how)
+        rows_before = len(left)
+        try:
+            merged = pd.merge(left, right, left_on=left_on, right_on=right_on, how=how)
+        except Exception as exc:
+            raise TransformError(
+                message=f"pandas merge failed: {exc}",
+                gate="G2",
+                phase="joins",
+                blueprint_id=self.blueprint_id,
+                details=[
+                    ErrorDetail(field="left_on", message=str(left_on)),
+                    ErrorDetail(field="right_on", message=str(right_on)),
+                    ErrorDetail(field="join_type", message=how),
+                ],
+            ) from exc
+
         post_merge_conditions = extract_post_merge_conditions(join_conditions)
         if post_merge_conditions:
-            mask = evaluate_join_conditions(merged, post_merge_conditions)
+            try:
+                mask = evaluate_join_conditions(merged, post_merge_conditions)
+            except TransformError as exc:
+                if exc.blueprint_id is None:
+                    exc.blueprint_id = self.blueprint_id
+                if exc.phase is None:
+                    exc.phase = "joins"
+                raise
             result = merged.loc[mask].copy()
         else:
             result = merged
 
         logger.info(
-            "Applied join blueprint_id=%s join_type=%s rows_after=%s",
+            "Applied join blueprint_id=%s join_type=%s rows_before=%s "
+            "rows_after_merge=%s rows_after=%s rows_removed=%s post_merge_filters=%s",
             self.blueprint_id,
             join_type,
+            rows_before,
+            len(merged),
             len(result),
+            len(merged) - len(result),
+            len(post_merge_conditions),
         )
         return result
 
@@ -86,7 +162,13 @@ class PandasExecutionEngine(ExecutionEngine):
 
         result = df.copy()
         for derivation in derivations:
-            result = self._apply_derivation(result, _coerce_derivation(derivation))
+            coerced = _coerce_derivation(derivation)
+            result = self._apply_derivation(
+                result,
+                coerced,
+                target_column=to_derivation_column(coerced.variable_name),
+                phase="derivations",
+            )
 
         logger.info(
             "Applied derivations blueprint_id=%s count=%s rows=%s",
@@ -147,22 +229,29 @@ class PandasExecutionEngine(ExecutionEngine):
         rows_before = len(df)
         result = apply_dataframe_filters(df, filters)
         logger.info(
-            "Applied post-filters blueprint_id=%s rows_before=%s rows_after=%s",
+            "Applied post-filters blueprint_id=%s rows_before=%s rows_after=%s rows_removed=%s",
             self.blueprint_id,
             rows_before,
             len(result),
+            rows_before - len(result),
         )
         return result
 
-    def _apply_derivation(self, df: pd.DataFrame, derivation: Derivation) -> pd.DataFrame:
-        target_column = to_derivation_column(derivation.variable_name)
+    def _apply_derivation(
+        self,
+        df: pd.DataFrame,
+        derivation: Derivation,
+        *,
+        target_column: str,
+        phase: str,
+    ) -> pd.DataFrame:
         result = df.copy()
 
         if isinstance(derivation, ExpressionDerivation):
             result[target_column] = evaluate_dataframe_expression(
                 result,
                 derivation.expression,
-                phase="derivations",
+                phase=phase,
                 blueprint_id=self.blueprint_id,
             )
             return result
@@ -173,7 +262,7 @@ class PandasExecutionEngine(ExecutionEngine):
                 raise TransformError(
                     message=f"Source column not found for REGEXP_REPLACE: {derivation.source}",
                     gate="G2",
-                    phase="derivations",
+                    phase=phase,
                     column=source_column,
                     blueprint_id=self.blueprint_id,
                 )
@@ -190,6 +279,7 @@ class PandasExecutionEngine(ExecutionEngine):
             result[target_column] = evaluate_case_derivation(
                 result,
                 derivation,
+                phase=phase,
                 blueprint_id=self.blueprint_id,
             )
             return result
@@ -197,7 +287,7 @@ class PandasExecutionEngine(ExecutionEngine):
         raise TransformError(
             message=f"Unsupported derivation type: {derivation}",
             gate="G2",
-            phase="derivations",
+            phase=phase,
             blueprint_id=self.blueprint_id,
         )
 

@@ -185,7 +185,7 @@ describe("compileWorkspaceToEngineConfig", () => {
     });
   });
 
-  it("emits provisional pre_join_derivations separate from join ON and derivations", () => {
+  it("emits pre_join_derivations separate from join ON and derivations", () => {
     const customers = mockSource("src-c", "customers.csv", [
       "venture_id",
       "id",

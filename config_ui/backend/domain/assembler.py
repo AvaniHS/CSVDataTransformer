@@ -286,7 +286,7 @@ def _adapt_filter_node(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _adapt_pre_join_key(key: dict[str, Any]) -> dict[str, Any] | None:
-    """Provisional pre_join_derivations[] item — derivation-shaped (§5.3.4 / §10.2)."""
+    """Adapt pre_join_derivations[] item — derivation-shaped (§5.3.4 / §2.3.5)."""
     as_derivation = {
         **key,
         "variableName": (key.get("outputName") or key.get("variableName") or "").strip(),

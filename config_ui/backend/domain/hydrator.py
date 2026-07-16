@@ -319,7 +319,7 @@ def _hydrate_mapping(mapping: dict[str, Any]) -> dict[str, Any]:
 
 
 def _hydrate_pre_join_key(item: dict[str, Any]) -> dict[str, Any]:
-    """Hydrate provisional pre_join_derivations[] → blueprint.preJoinKeys."""
+    """Hydrate official pre_join_derivations[] → blueprint.preJoinKeys."""
     hydrated = _hydrate_derivation(item)
     return {
         "id": hydrated["id"],

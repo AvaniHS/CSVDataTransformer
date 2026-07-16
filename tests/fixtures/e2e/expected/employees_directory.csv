@@ -1,0 +1,5 @@
+employee_id,first_name,last_name,department_id
+1,Alice,Smith,10
+2,Bob,Jones,20
+3,Carol,Lee,30
+4,Dave,Nguyen,0

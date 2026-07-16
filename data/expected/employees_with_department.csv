@@ -1,0 +1,5 @@
+employee_id,employee_name,department_id,department_name
+1,Alice Smith,10.0,Engineering
+2,Bob Jones,20.0,Sales
+3,Carol Lee,30.0,Marketing
+4,Dave Nguyen,,

@@ -1,0 +1,4 @@
+employee_id,employee_name,department_name,site_city,dept_kind,email_local,line_score,source_system
+1,Alice Smith,Engineering,Seattle,engineering,alice,10,CSV_TRANSFORMER
+3,Carol Lee,Marketing,Boston,non_sales,unknown,30,CSV_TRANSFORMER
+4,Dave Nguyen,Engineering,Seattle,engineering,dave,10,CSV_TRANSFORMER

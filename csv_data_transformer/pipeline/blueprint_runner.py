@@ -76,6 +76,25 @@ class BlueprintRunner:
 
         df = engine.apply_pre_filters(df, blueprint.pre_filters)
 
+        if blueprint.pre_join_derivations:
+            rows_before = len(df)
+            df = engine.apply_pre_join_derivations(
+                df,
+                blueprint.pre_join_derivations,
+                root_alias=root_table.alias,
+            )
+            logger.info(
+                "Completed pre-join derivations %s",
+                format_context(
+                    migration_id=config.migration_id,
+                    blueprint_id=blueprint.blueprint_id,
+                    gate="G2",
+                    count=len(blueprint.pre_join_derivations),
+                    rows_before=rows_before,
+                    rows_after=len(df),
+                ),
+            )
+
         for join in blueprint.sources.joins:
             join_connection = config.connections[join.connection_ref]
             join_reader = DataReaderFactory.create(join_connection.file_options.format)
@@ -94,6 +113,7 @@ class BlueprintRunner:
                         join_alias=join.alias,
                         rows_before=rows_before,
                         rows_after=len(right_df),
+                        rows_removed=rows_before - len(right_df),
                     ),
                 )
             rows_before = len(df)

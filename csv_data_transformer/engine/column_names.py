@@ -10,6 +10,7 @@ _QUALIFIED_COLUMN_PATTERN = re.compile(r"^([a-zA-Z_][\w]*)\.([a-zA-Z_][\w]*)$")
 _DERIVATION_REF_PATTERN = re.compile(r"^deriv\.([a-zA-Z_][\w]*)$")
 _EXPRESSION_REF_PATTERN = re.compile(r"\b([a-zA-Z_][\w]*)\.([a-zA-Z_][\w]*)\b")
 _PHYSICAL_COLUMN_PATTERN = re.compile(r"^([a-zA-Z_][\w]*)__(.+)$")
+_UNQUALIFIED_COLUMN_PATTERN = re.compile(r"^[a-zA-Z_][\w]*$")
 
 
 def to_physical_column(alias: str, column: str) -> str:
@@ -69,11 +70,24 @@ def from_physical_column(physical: str) -> tuple[str, str]:
 
 
 def resolve_column_reference(reference: str) -> str:
-    """Resolve config column or derivation reference to a physical column name."""
+    """Resolve a config column reference to a DataFrame column name.
+
+    - ``deriv.name`` → ``deriv__name``
+    - ``alias.column`` → ``alias__column``
+    - unqualified ``target_column`` → returned as-is (post-filters / target frame)
+    """
     if _DERIVATION_REF_PATTERN.match(reference):
         return to_derivation_column(parse_derivation_ref(reference))
-    alias, column = parse_qualified_column(reference)
-    return to_physical_column(alias, column)
+    if _QUALIFIED_COLUMN_PATTERN.match(reference):
+        alias, column = parse_qualified_column(reference)
+        return to_physical_column(alias, column)
+    if _UNQUALIFIED_COLUMN_PATTERN.match(reference):
+        return reference
+    raise ConfigValidationError(
+        message=f"Invalid column reference: {reference}",
+        gate="G0",
+        details=[ErrorDetail(field="reference", message=reference)],
+    )
 
 
 def is_config_column_reference(reference: str) -> bool:

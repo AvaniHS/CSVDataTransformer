@@ -4,14 +4,14 @@ import {
   type BlueprintPreJoinKey,
 } from "@/types/preJoinKeys";
 
-/** Provisional engine field (§10.2 item 4) — not yet in config.schema.json. */
+/** Official engine field — `docs/REQUIREMENTS.md` §2.3.5 / Phase 9.21. */
 export const PRE_JOIN_DERIVATIONS_FIELD = "pre_join_derivations" as const;
 
 export type EnginePreJoinDerivation = Record<string, unknown>;
 
 /**
- * Adapt a pre-join key to the provisional engine shape (derivation-like).
- * Uses `variable_name` = output name; runs before joins in the intended pipeline.
+ * Adapt a pre-join key to the engine `pre_join_derivations[]` shape (derivation-like).
+ * Uses `variable_name` = output name; runs before joins in the pipeline.
  */
 export function adaptPreJoinKey(
   key: BlueprintPreJoinKey,

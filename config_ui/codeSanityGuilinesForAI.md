@@ -195,7 +195,7 @@ Mirror parent engine API discipline ([`../docs/codeSanityGuilinesForAI.md` §7](
 | **Engine order** | Emit pipeline arrays in engine order: mappings before `post_filters` in JSON even though wizard UX order is Mapping → Post-filters (step 40). |
 | **Post-filter export** | Emit sample-shaped `post_filters` as expression objects with unqualified target names (step 42); do not require parent engine package changes for authoring. |
 | **Join ON** | Predicates + nested AND/OR groups only (steps 43–44, 48). Prefer merge-safe `upstream.col == joined.col`. No SQL CASE / expression on ON. CASE-like keys → **Pre-join keys** (steps 46–50, §5.3.4); Join null/zero mode removed in step 50. |
-| **Pre-join keys** | Separate wizard step before Joins; reuse derivation builder patterns; upstream scope only. Export provisional `pre_join_derivations[]` (step 49) separate from `joins[].conditions` / `derivations[]`; omit when empty. G0 fails until schema accepts the field (§10.2 item 4). |
+| **Pre-join keys** | Separate wizard step before Joins; reuse derivation builder patterns; upstream scope only. Export official `pre_join_derivations[]` (steps 49 / 56, parent **9.21**) separate from `joins[].conditions` / `derivations[]`; omit when empty. Validates against parent `schema/config.schema.json`. |
 
 ### 4.3 Session & file handling
 
@@ -290,7 +290,7 @@ When G0 or build fails, BE should prefer `details` entries that FE can route:
 | `migration_id`, paths, blueprint count | Setup |
 | `connections`, file refs | Upload |
 | `pre_filters`, `joins[].pre_filters` | Pre-filters |
-| `pre_join_derivations[]` (provisional — §10.2 item 4) | Pre-join keys |
+| `pre_join_derivations[]` (official — parent §2.3.5 / Phase 9.21) | Pre-join keys |
 | `sources.joins` | Joins |
 | `derivations` | Derivations |
 | `post_filters` | Post-filters |

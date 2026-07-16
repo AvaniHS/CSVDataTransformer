@@ -2,7 +2,7 @@
 
 You are an expert systems architect and principal backend engineer. Your task is to build **csv_data_transformer** — a configuration-driven, API-first CSV transformation engine. You must strictly adhere to the following software engineering principles for all generated code, file layouts, and structural logic.
 
-**Authoritative references:** `docs/REQUIREMENTS.md`, `sampleConfig.json`
+**Authoritative references:** `docs/REQUIREMENTS.md` (including Appendix A — Option A blueprint catalog), `sampleConfig.json` (primary sample: direct + advanced + source-split in one file)
 
 ---
 

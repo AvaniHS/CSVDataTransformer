@@ -171,6 +171,7 @@ class Blueprint(BaseModel):
     sources: Sources
     target: Target
     pre_filters: list[FilterItem] = Field(default_factory=list)
+    pre_join_derivations: list[Derivation] = Field(default_factory=list)
     derivations: list[Derivation] = Field(default_factory=list)
     mappings: list[Mapping]
     post_filters: list[FilterItem] = Field(default_factory=list)

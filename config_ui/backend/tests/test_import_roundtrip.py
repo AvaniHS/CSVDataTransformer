@@ -80,8 +80,8 @@ def test_import_api_then_generate(client: TestClient, sample_config: dict) -> No
     assert body["workspace"]["metadata"]["migrationId"] == sample_config[
         "migration_id"
     ]
-    assert len(body["workspace"]["blueprints"]) == 2
-    assert len(body["workspace"]["sourceFiles"]) == 2
+    assert len(body["workspace"]["blueprints"]) == len(sample_config["blueprints"])
+    assert len(body["workspace"]["sourceFiles"]) == 3
 
     generated = client.post(
         "/api/v1/config/generate",

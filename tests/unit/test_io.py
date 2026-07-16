@@ -31,7 +31,7 @@ def _connection(base: Path, target: Path) -> Connection:
 def test_csv_reader_reads_fixture() -> None:
     reader = CsvDataReader()
     df = reader.read(EMPLOYEES_CSV, FileOptions())
-    assert len(df) == 3
+    assert len(df) == 4
     assert "first_name" in df.columns
 
 

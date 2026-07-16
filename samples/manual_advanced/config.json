@@ -22,7 +22,7 @@
     {
       "sequence_order": 1,
       "blueprint_id": "bp_advanced_joins_and_transforms",
-      "comment": "Manual test — joins, CASE, REGEXP_REPLACE, null/default handling, ignored source columns, synthetic target columns.",
+      "comment": "Secondary advanced fixture — sales domain demos (null defaults, ignored columns). Primary Phase 9 contract: sampleConfig.json bp_advanced_multi_source_transforms.",
       "sources": {
         "root_table": {
           "connection_ref": "local_file_system",
@@ -36,10 +36,10 @@
             "connection_ref": "local_file_system",
             "file_name": "products.csv",
             "alias": "prod",
-            "comment": "supplier_id and unit_cost are ignored in target.",
+            "comment": "Merge on pre-join key; supplier_id and unit_cost are ignored in target.",
             "conditions": [
               {
-                "left": "ord.product_sku",
+                "left": "ord.effective_product_sku",
                 "operator": "==",
                 "right": "prod.product_sku",
                 "right_type": "column"
@@ -51,13 +51,28 @@
             "connection_ref": "local_file_system",
             "file_name": "regions.csv",
             "alias": "reg",
-            "comment": "tax_rate and fiscal_zone_id are ignored in target.",
+            "comment": "Merge key + nested OR post-merge (keeps unmatched XX-* region codes). tax_rate/fiscal_zone_id ignored.",
             "conditions": [
               {
                 "left": "ord.region_code",
                 "operator": "==",
                 "right": "reg.region_code",
                 "right_type": "column"
+              },
+              {
+                "logic": "OR",
+                "conditions": [
+                  {
+                    "left": "reg.region_name",
+                    "operator": "IS_NOT_NULL"
+                  },
+                  {
+                    "left": "ord.region_code",
+                    "operator": "LIKE",
+                    "right": "XX%",
+                    "right_type": "literal"
+                  }
+                ]
               }
             ]
           }
@@ -75,6 +90,23 @@
           "operator": ">",
           "right": 0,
           "right_type": "literal"
+        }
+      ],
+      "pre_join_derivations": [
+        {
+          "variable_name": "effective_product_sku",
+          "transform_type": "CASE",
+          "comment": "Phase 9 pre-join key — null SKU → UNKNOWN; sample rows are non-null so this is identity.",
+          "branches": [
+            {
+              "when": {
+                "left": "ord.product_sku",
+                "operator": "IS_NULL"
+              },
+              "then": "UNKNOWN"
+            }
+          ],
+          "else": "ord.product_sku"
         }
       ],
       "derivations": [
@@ -128,6 +160,23 @@
         }
       ],
       "post_filters": [
+        {
+          "logic": "OR",
+          "conditions": [
+            {
+              "left": "status_tier",
+              "operator": "==",
+              "right": "PREMIUM",
+              "right_type": "literal"
+            },
+            {
+              "left": "status_tier",
+              "operator": "==",
+              "right": "STANDARD",
+              "right_type": "literal"
+            }
+          ]
+        },
         {
           "type": "expression",
           "value": "line_amount > 0"

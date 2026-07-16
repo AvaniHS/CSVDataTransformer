@@ -104,7 +104,7 @@ function adaptBlueprint(
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 
   // Engine / REQUIREMENTS §7: mappings before post_filters in emitted JSON.
-  // Provisional: pre_join_derivations after pre_filters, before sources/joins (§5.3.4).
+  // Official: pre_join_derivations after pre_filters, before sources/joins (§5.3.4 / Phase 9.21).
   return {
     sequence_order: blueprint.sequenceOrder,
     blueprint_id: blueprint.blueprintId,

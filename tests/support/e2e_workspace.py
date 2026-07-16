@@ -15,6 +15,9 @@ E2E_EXPECTED_DIR = E2E_FIXTURE_ROOT / "expected"
 E2E_OUTPUT_FILES = [
     "employees_export.csv",
     "employees_with_department.csv",
+    "employees_enriched.csv",
+    "employees_active.csv",
+    "employees_directory.csv",
 ]
 
 
