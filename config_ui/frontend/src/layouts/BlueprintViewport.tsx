@@ -1,6 +1,8 @@
-import { useCallback, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { ValidationBanner } from "@/components/ValidationBanner";
+import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { DerivationsSection } from "@/features/derivations/DerivationsSection";
 import { JoinsSection } from "@/features/joins/JoinsSection";
@@ -10,7 +12,12 @@ import { PreFiltersSection } from "@/features/pre-filters/PreFiltersSection";
 import { SourcesConfigurationSection } from "@/features/sources/SourcesConfigurationSection";
 import { TargetConfigurationSection } from "@/features/target/TargetConfigurationSection";
 import type { Blueprint } from "@/lib/blueprints";
-import { ViewportSection } from "@/layouts/ViewportSection";
+import {
+  findAdjacentUnlockedStep,
+  listStepStatuses,
+  resolveActiveStep,
+} from "@/lib/blueprintSteps";
+import { BlueprintStepNavigator } from "@/layouts/BlueprintStepNavigator";
 import {
   VIEWPORT_SECTIONS,
   type ViewportSectionId,
@@ -20,9 +27,7 @@ type BlueprintViewportProps = {
   activeBlueprint: Blueprint;
 };
 
-type ExpandedMap = Partial<Record<ViewportSectionId, boolean>>;
-
-function sectionChildren(sectionId: string) {
+function sectionChildren(sectionId: ViewportSectionId) {
   if (sectionId === "target") {
     return <TargetConfigurationSection />;
   }
@@ -44,137 +49,78 @@ function sectionChildren(sectionId: string) {
   if (sectionId === "mapping") {
     return <MappingGridSection />;
   }
-  return undefined;
+  return null;
 }
 
-function collapsedSummaryFor(
-  sectionId: ViewportSectionId,
-  blueprint: Blueprint,
-): string | undefined {
-  if (sectionId === "target") {
-    const cols = blueprint.target.columns.length;
-    const name = blueprint.target.fileName.trim();
-    if (!name && cols === 0) {
-      return "Not configured";
-    }
-    return [name || "unnamed output", `${cols} column${cols === 1 ? "" : "s"}`]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  if (sectionId === "sources") {
-    const root = blueprint.sources.rootAlias.trim();
-    const included = blueprint.sources.includedSourceFileIds.length;
-    if (!blueprint.sources.rootSourceFileId) {
-      return "No root source";
-    }
-    return `${root || "root"} · ${included} file${included === 1 ? "" : "s"}`;
-  }
-  if (sectionId === "pre-filters") {
-    return `${blueprint.rootPreFilters.length} rule${blueprint.rootPreFilters.length === 1 ? "" : "s"}`;
-  }
-  if (sectionId === "joins") {
-    return `${blueprint.joins.length} join${blueprint.joins.length === 1 ? "" : "s"}`;
-  }
-  if (sectionId === "derivations") {
-    return `${blueprint.derivations.length} derivation${blueprint.derivations.length === 1 ? "" : "s"}`;
-  }
-  if (sectionId === "post-filters") {
-    return `${blueprint.postFilters.length} rule${blueprint.postFilters.length === 1 ? "" : "s"}`;
-  }
-  if (sectionId === "mapping") {
-    return `${blueprint.mappings.length} mapping${blueprint.mappings.length === 1 ? "" : "s"}`;
-  }
-  return undefined;
-}
-
+/**
+ * Main blueprint configuration surface (§4.3 / step 38).
+ * Single active step + navigator + Prev/Next.
+ */
 export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
   const { metadata, activeBlueprintIssues } = useWorkspace();
-  /** Per-blueprint section expand state; missing entry defaults to expanded. */
-  const [expandedByBlueprint, setExpandedByBlueprint] = useState<
-    Record<string, ExpandedMap>
+  const [stepByBlueprint, setStepByBlueprint] = useState<
+    Record<string, ViewportSectionId>
   >({});
 
-  const isSectionExpanded = useCallback(
-    (sectionId: ViewportSectionId) => {
-      const map = expandedByBlueprint[activeBlueprint.id];
-      if (!map || map[sectionId] === undefined) {
-        return true;
-      }
-      return map[sectionId] === true;
-    },
-    [activeBlueprint.id, expandedByBlueprint],
+  const preferredStep = stepByBlueprint[activeBlueprint.id];
+  const currentStepId = useMemo(
+    () => resolveActiveStep(preferredStep, activeBlueprint),
+    [preferredStep, activeBlueprint],
   );
 
-  const setSectionExpanded = useCallback(
-    (sectionId: ViewportSectionId, expanded: boolean) => {
-      setExpandedByBlueprint((current) => ({
+  useEffect(() => {
+    if (preferredStep !== currentStepId) {
+      setStepByBlueprint((current) => ({
         ...current,
-        [activeBlueprint.id]: {
-          ...current[activeBlueprint.id],
-          [sectionId]: expanded,
-        },
+        [activeBlueprint.id]: currentStepId,
       }));
-    },
-    [activeBlueprint.id],
+    }
+  }, [activeBlueprint.id, currentStepId, preferredStep]);
+
+  const stepStatuses = useMemo(
+    () => listStepStatuses(activeBlueprint),
+    [activeBlueprint],
   );
 
-  function expandAll() {
-    const next: ExpandedMap = {};
-    for (const section of VIEWPORT_SECTIONS) {
-      next[section.id] = true;
-    }
-    setExpandedByBlueprint((current) => ({
-      ...current,
-      [activeBlueprint.id]: next,
-    }));
-  }
+  const currentSection =
+    VIEWPORT_SECTIONS.find((section) => section.id === currentStepId) ??
+    VIEWPORT_SECTIONS[0];
 
-  function collapseAll() {
-    const next: ExpandedMap = {};
-    for (const section of VIEWPORT_SECTIONS) {
-      next[section.id] = false;
-    }
-    setExpandedByBlueprint((current) => ({
+  const previousStepId = findAdjacentUnlockedStep(
+    currentStepId,
+    activeBlueprint,
+    -1,
+  );
+  const nextStepId = findAdjacentUnlockedStep(
+    currentStepId,
+    activeBlueprint,
+    1,
+  );
+
+  function selectStep(stepId: ViewportSectionId) {
+    setStepByBlueprint((current) => ({
       ...current,
-      [activeBlueprint.id]: next,
+      [activeBlueprint.id]: stepId,
     }));
   }
 
   return (
     <main
-      className="min-w-0 flex-1 overflow-y-auto bg-[var(--color-bg)]"
+      className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)]"
       aria-label="Blueprint configuration"
     >
-      <div className="border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-5 py-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-[var(--color-text)]">
-              {activeBlueprint.label}
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-              sequence_order {activeBlueprint.sequenceOrder} — configure
-              sections below
-            </p>
-            <p className="mt-1 font-mono text-xs text-[var(--color-text-subtle)]">
-              {metadata.migrationId} · {metadata.clientId} · v{metadata.version}
-            </p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <button
-              type="button"
-              className="text-xs text-[var(--color-accent)] hover:underline"
-              onClick={expandAll}
-            >
-              Expand all
-            </button>
-            <button
-              type="button"
-              className="text-xs text-[var(--color-accent)] hover:underline"
-              onClick={collapseAll}
-            >
-              Collapse all
-            </button>
-          </div>
+      <div className="shrink-0 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-5 py-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-[var(--color-text)]">
+            {activeBlueprint.label}
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            sequence_order {activeBlueprint.sequenceOrder} — step{" "}
+            {currentSection.title}
+          </p>
+          <p className="mt-1 font-mono text-xs text-[var(--color-text-subtle)]">
+            {metadata.migrationId} · {metadata.clientId} · v{metadata.version}
+          </p>
         </div>
         {activeBlueprintIssues.length > 0 ? (
           <div className="mt-3">
@@ -183,20 +129,83 @@ export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-[var(--section-gap)] p-4 lg:p-5">
-        {VIEWPORT_SECTIONS.map((section) => (
-          <ViewportSection
-            key={section.id}
-            section={section}
-            expanded={isSectionExpanded(section.id)}
-            onExpandedChange={(expanded) =>
-              setSectionExpanded(section.id, expanded)
-            }
-            collapsedSummary={collapsedSummaryFor(section.id, activeBlueprint)}
-          >
-            {sectionChildren(section.id)}
-          </ViewportSection>
-        ))}
+      <div className="flex min-h-0 flex-1">
+        <BlueprintStepNavigator
+          steps={stepStatuses}
+          currentStepId={currentStepId}
+          onSelectStep={selectStep}
+        />
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-4 py-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={!previousStepId}
+              onClick={() => {
+                if (previousStepId) {
+                  selectStep(previousStepId);
+                }
+              }}
+              title={
+                previousStepId
+                  ? "Go to previous unlocked step"
+                  : "No previous unlocked step"
+              }
+            >
+              <ChevronLeft className="size-4" aria-hidden />
+              Previous
+            </Button>
+            <p className="truncate text-center text-xs font-medium text-[var(--color-text)]">
+              {currentSection.title}
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={!nextStepId}
+              onClick={() => {
+                if (nextStepId) {
+                  selectStep(nextStepId);
+                }
+              }}
+              title={
+                nextStepId
+                  ? "Go to next unlocked step"
+                  : "No next unlocked step"
+              }
+            >
+              Next
+              <ChevronRight className="size-4" aria-hidden />
+            </Button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-5">
+            <section
+              aria-labelledby={`step-heading-${currentSection.id}`}
+              className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]"
+            >
+              <header className="border-b border-[var(--color-border-subtle)] px-4 py-3">
+                <h3
+                  id={`step-heading-${currentSection.id}`}
+                  className="text-sm font-semibold text-[var(--color-text)]"
+                >
+                  {currentSection.title}
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--color-text-subtle)]">
+                  {
+                    stepStatuses.find((step) => step.id === currentStepId)
+                      ?.summary
+                  }
+                </p>
+              </header>
+              <div className="px-4 py-4 text-sm text-[var(--color-text-muted)]">
+                {sectionChildren(currentStepId)}
+              </div>
+            </section>
+          </div>
+        </div>
       </div>
     </main>
   );

@@ -31,6 +31,8 @@ type FilterBuilderProps = {
   rightColumnOptions?: ComboboxOption[];
   leftLabel?: string;
   rightLabel?: string;
+  leftPlaceholder?: string;
+  expressionPlaceholder?: string;
 };
 
 function resolveColumnOptions({
@@ -50,10 +52,12 @@ function ExpressionRow({
   expression,
   onChange,
   onRemove,
+  placeholder,
 }: {
   expression: FilterExpression;
   onChange: (expression: FilterExpression) => void;
   onRemove: () => void;
+  placeholder: string;
 }) {
   return (
     <div className="flex flex-col gap-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface)] p-3 sm:flex-row sm:items-end">
@@ -66,7 +70,7 @@ function ExpressionRow({
           onChange={(event) =>
             onChange({ ...expression, value: event.target.value })
           }
-          placeholder="alias__column > 0"
+          placeholder={placeholder}
           className="font-mono"
           aria-label="Filter expression"
         />
@@ -149,6 +153,8 @@ function FilterNodeList({
   rightColumnOptions,
   leftLabel,
   rightLabel,
+  leftPlaceholder = "alias.column",
+  expressionPlaceholder = "alias.column > 0",
 }: FilterBuilderProps) {
   const { left, right } = resolveColumnOptions({
     columnOptions,
@@ -179,6 +185,7 @@ function FilterNodeList({
               rightColumnOptions={right}
               leftLabel={leftLabel}
               rightLabel={rightLabel}
+              leftPlaceholder={leftPlaceholder}
               onChange={(predicate) => updateNode(node.id, () => predicate)}
               onRemove={() => removeNode(node.id)}
             />
@@ -190,6 +197,7 @@ function FilterNodeList({
             <ExpressionRow
               key={node.id}
               expression={node}
+              placeholder={expressionPlaceholder}
               onChange={(expression) => updateNode(node.id, () => expression)}
               onRemove={() => removeNode(node.id)}
             />
@@ -209,6 +217,8 @@ function FilterNodeList({
               rightColumnOptions,
               leftLabel,
               rightLabel,
+              leftPlaceholder,
+              expressionPlaceholder,
             }}
           />
         );
@@ -265,6 +275,8 @@ export function FilterBuilder({
   rightColumnOptions,
   leftLabel,
   rightLabel,
+  leftPlaceholder,
+  expressionPlaceholder,
 }: FilterBuilderProps) {
   const { left } = resolveColumnOptions({
     columnOptions,
@@ -291,6 +303,8 @@ export function FilterBuilder({
           rightColumnOptions={rightColumnOptions}
           leftLabel={leftLabel}
           rightLabel={rightLabel}
+          leftPlaceholder={leftPlaceholder}
+          expressionPlaceholder={expressionPlaceholder}
         />
       </div>
     );
@@ -306,6 +320,8 @@ export function FilterBuilder({
       rightColumnOptions={rightColumnOptions}
       leftLabel={leftLabel}
       rightLabel={rightLabel}
+      leftPlaceholder={leftPlaceholder}
+      expressionPlaceholder={expressionPlaceholder}
     />
   );
 }

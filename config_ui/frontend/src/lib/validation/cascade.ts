@@ -8,7 +8,7 @@ import {
   resolveSourceFile,
   upstreamScopesForJoin,
 } from "@/lib/joins/scope";
-import { targetColumnOptions } from "@/lib/filters/options";
+import { qualifiedColumnOptions, targetColumnOptions } from "@/lib/filters/options";
 import { mappingHasError } from "@/lib/mappings";
 import type { UploadedSourceFile } from "@/types/files";
 import type { FilterNode } from "@/types/filters";
@@ -72,6 +72,17 @@ function scanFilterNodes(
       }
       for (const match of node.value.matchAll(QUALIFIED_REF)) {
         const ref = `${match[1]}.${match[2]}`;
+        if (section === "post-filters") {
+          issues.push(
+            issue(
+              blueprint,
+              section,
+              node.id,
+              `Post-filter expression must use unqualified target columns, not ${ref}`,
+            ),
+          );
+          continue;
+        }
         if (!leftColumns.has(ref) && !rightColumns.has(ref)) {
           issues.push(
             issue(
@@ -180,10 +191,13 @@ function scanBlueprint(
     }
   }
 
+  const rootFile = rootId ? resolveSourceFile(sourceFiles, rootId) : null;
   const rootColumns = columnSet(
-    blueprintScopeColumnOptions(blueprint, sourceFiles).map(
-      (option) => option.value,
-    ),
+    rootFile && rootAlias
+      ? qualifiedColumnOptions(rootAlias, rootFile.columns).map(
+          (option) => option.value,
+        )
+      : [],
   );
 
   if (rootId && rootAlias) {
@@ -350,10 +364,16 @@ function scanBlueprint(
     }
   }
 
+  // G0 validates post-filters against mapped target_column names.
+  const mappedTargetNames = blueprint.mappings
+    .map((mapping) => mapping.targetColumn.trim())
+    .filter((name) => name.length > 0);
+  const targetColumnNames =
+    mappedTargetNames.length > 0
+      ? mappedTargetNames
+      : blueprint.target.columns.map((column) => column.name);
   const targetColumns = columnSet(
-    targetColumnOptions(
-      blueprint.target.columns.map((column) => column.name),
-    ).map((option) => option.value),
+    targetColumnOptions(targetColumnNames).map((option) => option.value),
   );
 
   scanFilterNodes(

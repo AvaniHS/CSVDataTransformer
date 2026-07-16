@@ -3,7 +3,7 @@
 
 | Field         | Value                                                  |
 | ------------- | ------------------------------------------------------ |
-| Version       | 0.3                                                    |
+| Version       | 0.4                                                    |
 | Status        | **Phase 1** — unified specification                    |
 | Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.6 |
 
@@ -14,9 +14,11 @@
 
 A **web UI** that lets users build valid CSV Data Transformer config JSON files by uploading source CSVs and target CSV templates, configuring transforms through **searchable dropdowns** and guided forms, then **previewing, validating, and downloading** the config.
 
-- Generated output must conform to `[schema/config.schema.json](../schema/config.schema.json)` and pass **G0** validation.
-- The transformation engine (`csv_data_transformer`) is complete; this UI is a low-code wrapper over it.
-- **Phase 1:** config authoring and export only. Architecture must allow a future **Run transform** action that proxies to `POST /api/v1/transform`.
+- **Contract:** Exported JSON must match the **structure and reference style** of engine samples — primarily [`sampleConfig.json`](../sampleConfig.json), plus other engine samples when they demonstrate a feature (e.g. post-filter expression in `samples/manual_advanced`).
+- Generated output must also conform to [`schema/config.schema.json`](../schema/config.schema.json). Prefer **sample-shaped** JSON over inventing engine behavior the samples never show.
+- **Independence:** Config UI and the transformation engine deploy and evolve separately. Phase 1 UI work changes files **only under `config_ui/`**. Do not modify `csv_data_transformer/` (or parent tests) to “make the UI work.” Gaps vs the engine belong in §10 (transformer clarity), not silent engine patches.
+- The UI may use any internal UX or adapters needed; the **downloaded** `config.json` must look like sample-compatible engine JSON.
+- **Phase 1:** config authoring and export only. Architecture must allow a future **Run transform** action (Phase 2) that takes sources + config and calls an API — out of scope now.
 - The frontend must not embed engine/pandas logic. Validation and JSON assembly go through **backend APIs** (or a client-side adapter + G0 call).
 
 ---
@@ -124,8 +126,8 @@ Regions:
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Global header**       | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
 | **Session files strip** | Compact summary of uploaded sources/targets; **Manage files** + **Preview** open the session-files drawer (§4.1) |
-| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable names**; **collapsible rail** for a wider config viewport (steps **36–37**) |
-| **Main viewport**       | Per-blueprint configuration (§5); sections **collapse/expand** (step **36**)                                                                                    |
+| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable names**; **collapsible rail** (steps **36–37**) |
+| **Main viewport**       | Per-blueprint configuration (§5); **single-step focus + section navigator** (step **38**) |
 | **Session files drawer**| Right-side Manage slide-over (~480px) (§4.1) — closed by default                                        |
 | **Preview sheet**       | Wide right sheet for schema inspection (§4.1 / step **35**) — closed by default; separate width from Manage |
 
@@ -136,8 +138,9 @@ Regions:
 - Selecting a blueprint loads its slice in the main viewport.
 - Supports use cases C and D (multiple blueprints with different or shared sources).
 - **Display name (step 36):** each blueprint has an editable **label** so users can tell outputs apart (e.g. “Employees export”, “Dept rollup”). Renaming is workspace/session UX; export maps label → engine `comment` (import hydrates back). Does not change `sequence_order`.
-- **Section collapse (step 36):** Target → Mapping sections in the main viewport can **collapse and expand** so tall blueprints stay scannable.
+- **Section collapse (step 36):** Target → Mapping sections could collapse in the prior stacked layout. **Superseded for primary UX by step 38** single-step navigator (accordion no longer the main model).
 - **Sidebar collapse (step 37):** the entire Blueprints left navigator can **collapse to a thin rail** so the configuration viewport uses more horizontal space; expand restores the full list. Preference is UI chrome (e.g. `sessionStorage`); does not change exported engine JSON.
+- **Step navigator (step 38):** only one config step visible; in-viewport step rail highlights current step; click unlocked steps to jump; gray locked steps; Prev/Next among unlocked steps.
 
 **Global header — metadata binding:**
 
@@ -240,6 +243,47 @@ With several blueprints and a long Target → Mapping stack, users struggle to (
 
 - User can hide the Blueprints sidebar to free horizontal space for configuration, then restore it from the collapsed rail.
 
+### 4.3 Blueprint step navigator (enhancement — **decided**; step **38** shipped)
+
+#### Problem
+
+Even with collapsible sections, the center still presents Target → Mapping as one tall scroll. Users lose place, jump into Mapping before Sources/Target are ready, and waste viewport height on inactive sections.
+
+#### Decision
+
+**Single-step focus** for the active blueprint: only one configuration step is visible at a time. A **section navigator** (inside the main viewport, separate from the Blueprints list) shows progress and allows jumping. **Prev / Next** walk the ordered flow.
+
+#### Locked UX preferences
+
+
+| Topic | Decision |
+| ----- | -------- |
+| Visibility | **One step body at a time** in the center work area (Target, Sources, Pre-filters, Joins, Derivations, Post-filters, Mapping) |
+| Navigator | Vertical (preferred) or compact list of steps beside/above the work area — **not** merged into the Blueprints sidebar |
+| Current step | **Strongly highlighted** in the navigator so the user always knows where they are |
+| Direct jump | User may **click any non-grayed** step in the navigator to open it immediately |
+| Prev / Next | Always available (enable/disable from prerequisites): move to previous/next **allowed** step in order |
+| Gray / locked | Steps whose **prerequisites are unmet** are grayed / disabled; tooltip explains what to finish first. Locked steps are **not** clickable |
+| Optional steps | Pre-filters, Joins, Derivations, Post-filters unlock when prerequisites hold but may remain empty — unlocking ≠ requiring content |
+| Prerequisites (v1) | **Target** + **Sources**: always available. **Pre-filters / Joins / Derivations**: require root source. **Post-filters**: require ≥1 target column. **Mapping**: require root source **and** ≥1 target column |
+| Per-blueprint memory | Remember last active step per blueprint when switching Blueprints sidebar selection |
+| Scope | UI chrome only; does not change engine JSON shape |
+
+#### Spec (implementers)
+
+1. Replace default “all sections stacked” center layout with **navigator + single active step panel**.
+2. Highlight **current** step; show quiet ready/complete affordance where useful; gray locked steps.
+3. Click unlocked navigator item → set current step; **Prev** / **Next** advance among unlocked neighbors (skip locked).
+4. Keep existing section content components (Target, Sources, …); only change chrome / routing of which one mounts or is shown.
+5. Step **36** accordion collapse may become secondary or unused once single-step mode ships — prefer one primary model (single-step); avoid two competing expand paradigms.
+
+#### Acceptance criteria (step 38 — shipped)
+
+- Only the active step’s form fills the center; navigator shows highlighted current step.
+- Clicking an unlocked step jumps there; grayed steps do not navigate; tooltip/reason is clear.
+- Prev / Next move through allowed steps without leaving the workspace.
+- Incomplete prerequisites keep Mapping (and other gated steps) gray until ready.
+
 ---
 
 ## 5. User workflow
@@ -305,16 +349,37 @@ Maps to `sources.root_table` (`connection_ref`, `file_name`, `alias`).
 
 #### 5.3.3 Pre-filters
 
-Filters applied **before** join merge, per source. Configure here **before** defining join conditions (§5.3.4).
+Filters applied **before** join merge, **per source file** — always **individual table scope**, never cross-table.
 
+**Locked product preference (step 39):**
 
-| Source role | UI                                                                | Generated config        |
-| ----------- | ----------------------------------------------------------------- | ----------------------- |
-| Root table  | Predicate / group / expression builder from that source's columns | `blueprint.pre_filters` |
-| Join tables | Same builder per join file (once assigned to this blueprint)      | `joins[].pre_filters`   |
+| Topic | Decision |
+| ----- | -------- |
+| Scope | For **each source selected on this blueprint**, configure filters using **only that source’s** columns + alias |
+| Framing | Sequential list of sources (root first, then each additional selected source) — **not** “Root table / Join tables” |
+| Root | Builder → `blueprint.pre_filters` with `root_alias.column` only |
+| Additional source | Same builder → `joins[].pre_filters` on the join that uses that file (attach on join create / export) |
+| Not here | Join ON conditions (§5.3.4); cross-table rules that need another table’s columns |
 
+**Example:** To keep only departments named `AI Engg` before/with the join, put a rule on the **dept** source pre-filters (`dept.name == 'AI Engg'`), not on root and not in post-filters as `dept.name`.
 
-Only show columns from the relevant source alias. Join `pre_filters` references must use that join's alias only (e.g. `dept.status`). Column and operator pickers are **searchable dropdowns** (§3.2).
+Column and operator pickers are **searchable dropdowns** (§3.2). Joins (§5.3.4) remain the place for join type / ON — not for discovering “which tables get pre-filters.”
+
+##### Filter expression token assistance (planned — step **41**)
+
+Predicate rows already use searchable column pickers. **Expression** rows are free-form text today — users cannot see legal tokens.
+
+**Locked UX preferences:**
+
+| Topic | Decision |
+| ----- | -------- |
+| When | Whenever an **expression** filter node is active (pre-filters, post-filters; same pattern as derivation Advanced tokens) |
+| What | Show a **scoped available-token list** beside or under the expression editor |
+| Pre-filter scope | That source’s qualified columns only — export dialect `alias.column` (sample style) |
+| Post-filter scope | Unqualified **target** column names only (§5.3.6) |
+| Interaction | Click (or insert control) copies/inserts the token into the expression field at caret when practical; list remains read-only reference if insert is awkward |
+| Empty | If scope is empty, show why (e.g. “Select root source first”) |
+| Out of scope | Join ON stays predicates/groups only — no expression token panel there (§5.3.4 note) |
 
 #### 5.3.4 Joins
 
@@ -397,9 +462,28 @@ Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REG
 
 #### 5.3.6 Post-filters
 
-Rules on **target column names** (from target schema in §5.3.1). Predicate, group, or expression forms. Target column and operator pickers use **searchable dropdowns** (§3.2).
+**Pipeline fact (must not drift):** `post_filters` run **after** `mappings` on the **target** DataFrame. Emitted JSON keeps engine order (mappings before `post_filters`).
 
-Engine applies `post_filters` **after** `mappings`; the adapter emits config in engine order. UI collects rules against target headers the user already defined.
+**Sample-backed shape:** Engine samples with a non-empty post-filter use **expression + unqualified target column** (e.g. `"line_amount > 0"`). Do **not** emit `alias.column` or `alias__column` in post-filters.
+
+**Business intent vs placement:**
+
+| User intent | Where it belongs |
+| ----------- | ---------------- |
+| Filter one source before/with join (e.g. only dept `AI Engg`) | That source’s **pre-filters** (§5.3.3) — `dept.name == 'AI Engg'` |
+| Filter the **output row** after columns are mapped (e.g. keep rows where mapped `department_name` is `AI Engg`) | **Post-filters** on that **target** column name |
+
+Post-filters are **not** a multi-table working-set filter with `emp.*` / `dept.*`. Cross-table logic is: join (+ optional join pre-filters) → map needed columns onto the target → filter those target names.
+
+**Locked product preference (step 40):**
+
+| Topic | Decision |
+| ----- | -------- |
+| Column picker | **Mapped / target columns only** — no join or `deriv.*` tokens |
+| Step placement | **Post-filters after Mapping** in the step navigator so “post” matches pipeline timing |
+| Copy | Filters apply to **output / mapped target columns**, not source aliases |
+| UI forms | Predicate / group / expression allowed in the wizard (§3.2) |
+| Export (step 42) | Adapter must emit **sample-compatible** JSON (prefer expression form with bare target names when that is what samples show). UI-only — no engine package changes |
 
 #### 5.3.7 Mapping grid
 
@@ -486,7 +570,7 @@ Users often need a clean slate after a failed experiment or when switching to a 
 
 ## 7. Engine adapter (UI → JSON)
 
-The UI may use simplified labels; the adapter must emit engine-valid JSON:
+The UI may use simplified labels; the adapter must emit **sample-compatible** engine JSON (structure and reference style per §1):
 
 
 | UI concept | Engine target |
@@ -497,8 +581,10 @@ The UI may use simplified labels; the adapter must emit engine-valid JSON:
 | Visual derivation ops | `derivations[].transform_type` + fields per parent §2.3.5 |
 | `cast_to` shorthand | `str`, `int64`, `float64`, `datetime64[ns]` |
 | Connections | Auto-generate `LOCAL_FILE_DIRECTORY` entry with uploaded `file_name` refs |
-| Join pre_filters | `joins[].pre_filters` |
-| Post-filters | `post_filters` after `mappings` in emitted JSON |
+| Join pre_filters | `joins[].pre_filters` with that join’s `alias.column` only |
+| Root pre_filters | `blueprint.pre_filters` with root `alias.column` only |
+| Post-filters | After `mappings` in emitted JSON; **unqualified target** names; prefer sample expression shape when exporting |
+| Filter expression dialect (export) | Pre/join predicates & mapping refs: `alias.column`. Post-filter expressions: bare `target_column`. Do not emit physical `alias__column` in downloaded JSON |
 
 
 ---
@@ -527,7 +613,8 @@ Prefix `/api/v1/`. Exact paths may change at implementation.
 
 ## 9. Non-goals (Phase 1)
 
-- Running transforms inside the Config UI (link to main API later).
+- Running transforms inside the Config UI (Phase 2 — sources + config → API).
+- Changing the parent `csv_data_transformer` package as part of Config UI checklist work.
 - Authentication / multi-user persistence.
 - Non-CSV formats.
 - Join graphs beyond sequential `sources.joins`.
@@ -535,7 +622,30 @@ Prefix `/api/v1/`. Exact paths may change at implementation.
 
 ---
 
-## 10. References
+## 10. Sample contract & transformer clarity
+
+### 10.1 Sample JSON is the UI contract
+
+| Source | Role for Config UI |
+| ------ | ------------------ |
+| [`sampleConfig.json`](../sampleConfig.json) | Primary structure: connections, blueprints, aliases, join ON `alias.column`, DIRECT mappings, empty filter arrays |
+| Other engine samples (e.g. `samples/manual_advanced`) | Feature examples when `sampleConfig.json` leaves a field empty (e.g. post-filter expression on a target column) |
+| [`schema/config.schema.json`](../schema/config.schema.json) | Structural validity |
+
+If a wizard capability is **not** demonstrated in samples, either (a) adapt export to the closest sample shape inside `config_ui/`, or (b) record it under §10.2 — do not change the engine from UI work.
+
+### 10.2 Open items for transformer context (separate discussion)
+
+Keep these out of Config UI implementation PRs until clarified with the transformer/engine track:
+
+1. **Post-filter predicates** — Are `{ left, operator, right, right_type }` on unqualified target columns officially supported end-to-end, or is **expression-only** the supported form for `post_filters`? (Samples show expression only.)
+2. **Post-filter meaning** — Confirm pipeline: after mappings on target columns only — not a post-join multi-alias working set. Cross-table filters before map → source/join `pre_filters`.
+3. **Filter expression dialect** — Freeze authoring form in config JSON: `alias.column` vs physical `alias__column` in expression `value` strings (docs/samples disagree in places). Config UI will emit sample-style `alias.column` / bare target names until clarified.
+4. **Anything else** the UI wants that never appears in engine samples — list here before inventing JSON shapes.
+
+---
+
+## 11. References
 
 
 | Document                                                    | Purpose                                          |
@@ -544,12 +654,12 @@ Prefix `/api/v1/`. Exact paths may change at implementation.
 | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)`           | Engine spec, use cases, config model             |
 | `[docs/CONFIG_TEMPLATE.md](../docs/CONFIG_TEMPLATE.md)`     | Config field reference                           |
 | `[schema/config.schema.json](../schema/config.schema.json)` | Output JSON Schema                               |
-| `[sampleConfig.json](../sampleConfig.json)`                 | Working example                                  |
+| `[sampleConfig.json](../sampleConfig.json)`                 | Primary sample structure (UI contract)           |
 
 
 ---
 
-## 11. Checklist
+## 12. Checklist
 
 Numbered checklist ordered for **incremental UI testing** — each step should be runnable and verifiable in the browser before moving on. Reference by number (e.g. *"implement step 6"*). Mark `[x]` when complete.
 
@@ -640,6 +750,25 @@ Blueprint chrome (§4.2):
 
 - [x] **37.** **Collapse Blueprints sidebar** — hide the left navigator to a thin expand rail so the configuration viewport gets more width (§4.2).
   *Test:* click collapse on the Blueprints header → rail appears; configuration area widens; expand restores the full list.
+
+Blueprint step focus (§4.3):
+
+- [x] **38.** **Single-step navigator** — one config step visible at a time; section navigator highlights current step; click jumps to unlocked steps; gray out gated steps; keep **Prev** / **Next** (§4.3).
+  *Test:* with no root source, Mapping is grayed; after Sources + Target columns, click Mapping (or Next) opens it; current step stays highlighted in the navigator.
+
+Filter UX corrections (§5.3.3 / §5.3.6) — **Config UI only**; sample-compatible export (§1, §10):
+
+- [ ] **39.** **Pre-filters per selected source (table scope)** — sequential list of **all sources on this blueprint**; each panel scoped to **that source’s alias only**; not “Root / Join tables.” Emit `blueprint.pre_filters` + `joins[].pre_filters` (§5.3.3).
+  *Test:* root + 2 included sources → three panels; root rules use only root alias; dept rules only `dept.*`; join ON UI untouched; export places secondary rules under the matching `joins[]` entry.
+
+- [ ] **40.** **Post-filters after Mapping + target columns only** — navigator order ends `… → Mapping → Post-filters`; picker = mapped/target columns only; copy: output filters, not `emp.*` / `dept.*`. Cross-table “filter by other table” guidance points users to **pre-filters** on that source (§5.3.6).
+  *Test:* order is Mapping then Post-filters; picker shows `department_name` not `dept.name`; helper copy mentions mapping then filter.
+
+- [ ] **41.** **Filter expression token list** — expression rows show scoped tokens (pre-filter = that source’s `alias.column`; post-filter = bare target names); click-to-insert when practical (§5.3.3).
+  *Test:* root expression shows `emp.*` only; post-filter expression shows target names only; no `alias__column` tokens in the list.
+
+- [ ] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.6, §7).
+  *Test:* export a post-filter on `department_name` → JSON matches sample style (expression + bare name); no `dept.name` / `emp__id` in `post_filters`; file changes only under `config_ui/`.
 ### Acceptance (19–30)
 
 Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:

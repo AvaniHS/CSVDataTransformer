@@ -22,6 +22,7 @@ type PredicateRowProps = {
   onRemove: () => void;
   leftLabel?: string;
   rightLabel?: string;
+  leftPlaceholder?: string;
 };
 
 export function PredicateRow({
@@ -32,6 +33,7 @@ export function PredicateRow({
   onRemove,
   leftLabel = "Column",
   rightLabel = "Value",
+  leftPlaceholder = "alias.column",
 }: PredicateRowProps) {
   const hideRight = isNullOperator(predicate.operator);
 
@@ -45,7 +47,7 @@ export function PredicateRow({
           options={leftColumnOptions}
           value={predicate.left || null}
           onValueChange={(value) => onChange({ ...predicate, left: value })}
-          placeholder="alias.column"
+          placeholder={leftPlaceholder}
           emptyMessage="No columns"
           aria-label="Left operand"
         />
