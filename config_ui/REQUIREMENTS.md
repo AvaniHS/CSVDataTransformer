@@ -3,7 +3,7 @@
 
 | Field         | Value                                                  |
 | ------------- | ------------------------------------------------------ |
-| Version       | 0.7                                                    |
+| Version       | 0.8                                                    |
 | Status        | **Phase 1** — unified specification                    |
 | Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.6 |
 
@@ -126,8 +126,8 @@ Regions:
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Global header**       | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
 | **Session files strip** | Compact summary of uploaded sources/targets; **Manage files** + **Preview** open the session-files drawer (§4.1) |
-| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable names**; **collapsible rail** (steps **36–37**) |
-| **Main viewport**       | Per-blueprint configuration (§5); **single-step focus + section navigator** (step **38**) |
+| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable names**; **collapsible rail** (steps **36–37**); **drag-resizable width** when expanded (steps **53–54**, §4.4) |
+| **Main viewport**       | Per-blueprint configuration (§5); **single-step focus + section navigator** (step **38**); navigator **drag-resizable** (step **55**, §4.4) |
 | **Session files drawer**| Right-side Manage slide-over (~480px) (§4.1) — closed by default                                        |
 | **Preview sheet**       | Wide right sheet for schema inspection (§4.1 / step **35**) — closed by default; separate width from Manage |
 
@@ -141,6 +141,7 @@ Regions:
 - **Section collapse (step 36):** Target → Mapping sections could collapse in the prior stacked layout. **Superseded for primary UX by step 38** single-step navigator (accordion no longer the main model).
 - **Sidebar collapse (step 37):** the entire Blueprints left navigator can **collapse to a thin rail** so the configuration viewport uses more horizontal space; expand restores the full list. Preference is UI chrome (e.g. `sessionStorage`); does not change exported engine JSON.
 - **Step navigator (step 38):** only one config step visible; in-viewport step rail highlights current step; click unlocked steps to jump; gray locked steps; Prev/Next among unlocked steps.
+- **Resizable shell panels (steps 53–55, §4.4):** when the Blueprints sidebar is expanded, and for the step navigator, the user can **drag the divider** (↔ cursor) to resize panel width — Cursor-style layout chrome. Collapse rail stays fixed-width; resize applies only when expanded.
 
 **Global header — metadata binding:**
 
@@ -283,6 +284,45 @@ Even with collapsible sections, the center still presents Target → Mapping as 
 - Clicking an unlocked step jumps there; grayed steps do not navigate; tooltip/reason is clear.
 - Prev / Next move through allowed steps without leaving the workspace.
 - Incomplete prerequisites keep Mapping (and other gated steps) gray until ready.
+
+### 4.4 Resizable shell panels (enhancement — **decided**; steps **53–55**)
+
+#### Problem
+
+Blueprints sidebar (`~w-64`) and step navigator (`~w-44`–`w-52`) are fixed widths. Mapping grids and wide pickers need more horizontal space; long blueprint names / step labels sometimes need a wider rail. Collapse (step **37**) helps only as an on/off — users cannot fine-tune like Cursor / IDE split panes.
+
+#### Decision
+
+**Shell-only horizontal resize (recommended Option A):** drag dividers between (1) Blueprints sidebar ↔ main viewport and (2) step navigator ↔ step body. Shared resize primitive; persist widths as UI chrome only.
+
+**Out of scope for this enhancement:** modal Advanced token sidebars, Manage/Preview drawer widths, vertical resize of header / session-files strip.
+
+#### Locked UX preferences
+
+| Topic | Decision |
+| ----- | -------- |
+| Affordance | Thin divider hit target; hover shows **↔** (`col-resize`); drag updates width live |
+| Reset | **Double-click** divider restores default width for that panel |
+| Keyboard | Focusable splitter; Left/Right arrows nudge width (a11y) |
+| Clamps | Per-panel **min** / **max** so Mapping / labels stay usable (e.g. sidebar ~180–480px; step nav ~140–320px — exact tokens in implementation) |
+| Collapse interaction | Collapsed Blueprints **rail** stays fixed (`~w-11`); resize handle hidden or inactive while collapsed; expand restores **last dragged** width (or default if never set) |
+| Persistence | `sessionStorage` (same class of preference as sidebar collapse); **not** in exported engine JSON |
+| Tone | Restrained — no loud grip icons; divider may strengthen slightly on hover (match §3.4) |
+
+#### Spec (implementers)
+
+1. Shared horizontal `ResizeHandle` / `ResizableSplit` used by shell layouts only.
+2. Wire Blueprints sidebar (expanded) + step navigator; main content takes remaining flex space (`min-w-0`).
+3. Pointer capture during drag; prevent text selection; release commits width to state + storage.
+4. Do not change engine JSON, session API payloads, or blueprint model fields.
+
+#### Acceptance criteria (steps 53–55)
+
+- Hovering the Blueprints ↔ viewport divider shows ↔; drag changes sidebar width within clamps; preference survives refresh in the same tab session.
+- Collapse → expand restores the resized width (not forced back to the old fixed `w-64` unless never resized).
+- Step navigator divider behaves the same relative to the step body.
+- Double-click resets that panel to its default width.
+- Exported / imported config JSON is unchanged by resize chrome.
 
 ---
 
@@ -898,11 +938,23 @@ Pre-join computed keys (§5.3.4, Option A) — **Config UI + §10.2 engine contr
 
 Token pickers UX — large scoped lists need search (derivations + pre-join keys):
 
-- [ ] **51.** **Searchable token sidebar (shared)** — shared filter-as-you-type token list for Advanced (and other long token panels): search box filters `alias.column` / `deriv.*` labels; empty state when no matches; click still inserts at caret / into expression. Reuse in **Derivation** and **Pre-join key** modals (§5.3.4, §5.3.6).
+- [x] **51.** **Searchable token sidebar (shared)** — shared filter-as-you-type token list for Advanced (and other long token panels): search box filters `alias.column` / `deriv.*` labels; empty state when no matches; click still inserts at caret / into expression. Reuse in **Derivation** and **Pre-join key** modals (§5.3.4, §5.3.6).
   *Test:* type a partial column name in Derivation Advanced sidebar → list narrows; same control in Pre-join key Advanced sidebar; clear search restores full scoped list.
 
-- [ ] **52.** **Token pool panels on section pages** — Derivations “Token pool” and Pre-join keys “Upstream token pool” use the same searchable list pattern when lists are long (§5.3.4, §5.3.6).
+- [x] **52.** **Token pool panels on section pages** — Derivations “Token pool” and Pre-join keys “Upstream token pool” use the same searchable list pattern when lists are long (§5.3.4, §5.3.6).
   *Test:* with many columns, filter the section token pool without opening the modal.
+
+Resizable shell panels (§4.4) — Cursor-style drag dividers for Blueprints sidebar + step navigator:
+
+- [x] **53.** **Shared horizontal resize handle** — reusable divider: ↔ cursor on hover, pointer-drag width, min/max clamps, double-click reset, keyboard nudge, `sessionStorage` persistence helper; no loud chrome (§3.4, §4.4).
+  *Test:* unit/hook or component test for clamp + persist; hover/drag/double-click behave in isolation.
+
+- [x] **54.** **Resizable Blueprints sidebar** — expanded sidebar width drag-resizable vs main viewport; collapse rail unchanged; expand restores last width (§4.2, §4.4).
+  *Test:* drag widen/narrow; collapse then expand keeps custom width; export JSON unaffected.
+
+- [x] **55.** **Resizable step navigator** — step rail width drag-resizable vs step body (§4.3, §4.4).
+  *Test:* drag navigator wider; step body still scrolls; preference survives refresh in-session.
+
 ### Acceptance (19–30)
 
 Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:

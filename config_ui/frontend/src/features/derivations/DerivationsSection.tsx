@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
+import { SearchableTokenList } from "@/components/SearchableTokenList";
 import { Button } from "@/components/ui/button";
 import { DerivationModal } from "@/features/derivations/DerivationModal";
 import { useWorkspace } from "@/context/WorkspaceContext";
@@ -144,34 +145,24 @@ export function DerivationsSection() {
           Columns and derivations available to mapping and later derivations.
         </p>
         <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <div>
-            <p className="text-xs font-medium text-[var(--color-text)]">
-              Source columns
-            </p>
-            <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto font-mono text-xs text-[var(--color-text-muted)]">
-              {columnTokens.length === 0 ? (
-                <li>None</li>
-              ) : (
-                columnTokens.map((token) => (
-                  <li key={token.value}>{token.label}</li>
-                ))
-              )}
-            </ul>
-          </div>
-          <div>
-            <p className="text-xs font-medium text-[var(--color-text)]">
-              Derived outputs
-            </p>
-            <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto font-mono text-xs text-[var(--color-text-muted)]">
-              {derivationTokens.length === 0 ? (
-                <li>None yet</li>
-              ) : (
-                derivationTokens.map((token) => (
-                  <li key={token.value}>{token.label}</li>
-                ))
-              )}
-            </ul>
-          </div>
+          <SearchableTokenList
+            tokens={columnTokens}
+            title="Source columns"
+            emptyMessage="None"
+            searchPlaceholder="Filter columns…"
+            searchAriaLabel="Filter source columns"
+            className="border-0 bg-transparent p-0"
+            listClassName="max-h-40"
+          />
+          <SearchableTokenList
+            tokens={derivationTokens}
+            title="Derived outputs"
+            emptyMessage="None yet"
+            searchPlaceholder="Filter derivations…"
+            searchAriaLabel="Filter derived outputs"
+            className="border-0 bg-transparent p-0"
+            listClassName="max-h-40"
+          />
         </div>
       </section>
 

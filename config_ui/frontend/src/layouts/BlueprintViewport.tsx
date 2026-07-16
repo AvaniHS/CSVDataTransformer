@@ -77,7 +77,7 @@ function sectionChildren(sectionId: ViewportSectionId, extras: SectionExtras) {
  * Single active step + navigator + Prev/Next.
  */
 export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
-  const { metadata, activeBlueprintIssues } = useWorkspace();
+  const { activeBlueprintIssues } = useWorkspace();
   const [stepByBlueprint, setStepByBlueprint] = useState<
     Record<string, ViewportSectionId>
   >({});
@@ -136,21 +136,22 @@ export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
       className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)]"
       aria-label="Blueprint configuration"
     >
-      <div className="shrink-0 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-5 py-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-[var(--color-text)]">
+      <div className="shrink-0 border-b border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-4 py-2">
+        <div className="flex min-w-0 items-baseline gap-x-2">
+          <h2 className="truncate text-sm font-semibold text-[var(--color-text)]">
             {activeBlueprint.label}
           </h2>
-          <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            sequence_order {activeBlueprint.sequenceOrder} — step{" "}
+          <p className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">
+            <span className="text-[var(--color-text-subtle)]">#</span>
+            {activeBlueprint.sequenceOrder}
+            <span className="mx-1.5 text-[var(--color-text-subtle)]" aria-hidden>
+              ·
+            </span>
             {currentSection.title}
-          </p>
-          <p className="mt-1 font-mono text-xs text-[var(--color-text-subtle)]">
-            {metadata.migrationId} · {metadata.clientId} · v{metadata.version}
           </p>
         </div>
         {activeBlueprintIssues.length > 0 ? (
-          <div className="mt-3">
+          <div className="mt-2">
             <ValidationBanner issues={activeBlueprintIssues} />
           </div>
         ) : null}

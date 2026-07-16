@@ -89,6 +89,7 @@ Follow [`REQUIREMENTS.md` §3.4](REQUIREMENTS.md). Engagement comes from **clari
 * **Progress:** completed steps show checkmarks; current step is highlighted with the single accent color.
 * **Context panel:** during filters, joins, derivations, and mappings, show `alias.column` and `deriv.*` names the user can reference.
 * **Searchable token lists (steps 51–52):** long scoped token sidebars / section pools must support filter-as-you-type (not a static scroll-only list). Prefer one shared component for Derivation + Pre-join key Advanced sidebars.
+* **Resizable shell panels (steps 53–55):** Blueprints sidebar (when expanded) and in-viewport step navigator widths are drag-resizable via a thin divider (↔ cursor), with min/max clamps and `sessionStorage` persistence. UI chrome only — not exported JSON.
 * **Inline validation:** field-level errors under inputs; step-level summary at top when Continue is blocked.
 * **Feedback:** toast or banner on upload success/failure, validate pass/fail, export complete.
 * **Schema preview:** tabular header + sample rows after source upload; header-only confirmation for targets.

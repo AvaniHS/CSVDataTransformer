@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SearchableCombobox } from "@/components/SearchableCombobox";
+import { SearchableTokenList } from "@/components/SearchableTokenList";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,7 @@ import {
   setOperation,
   visualToAdvancedExpression,
 } from "@/lib/derivations/visual";
+import { insertTokenAtCaret } from "@/lib/filters/insertToken";
 import type { Blueprint } from "@/lib/blueprints";
 import type { UploadedSourceFile } from "@/types/files";
 import {
@@ -43,6 +45,7 @@ export function DerivationModal({
   const [draft, setDraft] = useState<BlueprintDerivation>(() =>
     createBlueprintDerivation(),
   );
+  const expressionRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -126,6 +129,37 @@ export function DerivationModal({
     if (proceed) {
       setDraft((current) => ({ ...current, mode }));
     }
+  };
+
+  const insertToken = (token: string) => {
+    const el = expressionRef.current;
+    const start = el?.selectionStart ?? null;
+    const end = el?.selectionEnd ?? null;
+    let nextCaret = 0;
+
+    setDraft((current) => {
+      const value = current.advancedExpression;
+      const selectionStart = start ?? value.length;
+      const selectionEnd = end ?? selectionStart;
+      const next = insertTokenAtCaret(
+        value,
+        token,
+        selectionStart,
+        selectionEnd,
+      );
+      nextCaret = next.caret;
+      return {
+        ...current,
+        mode: "advanced",
+        advancedExpression: next.value,
+      };
+    });
+
+    requestAnimationFrame(() => {
+      const textarea = expressionRef.current;
+      textarea?.focus();
+      textarea?.setSelectionRange(nextCaret, nextCaret);
+    });
   };
 
   return (
@@ -282,6 +316,7 @@ export function DerivationModal({
                 Expression
               </span>
               <Textarea
+                ref={expressionRef}
                 value={draft.advancedExpression}
                 onChange={(event) =>
                   setDraft((current) => ({
@@ -313,25 +348,13 @@ export function DerivationModal({
           </div>
         </div>
 
-        <aside className="rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] p-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
-            Valid tokens
-          </h3>
-          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Reference these in arguments or advanced expressions.
-          </p>
-          <ul className="mt-3 max-h-64 space-y-1 overflow-y-auto font-mono text-xs text-[var(--color-text-muted)]">
-            {scopeTokens.length === 0 ? (
-              <li>No tokens in scope yet.</li>
-            ) : (
-              scopeTokens.map((token) => (
-                <li key={token.value} className="truncate">
-                  {token.label}
-                </li>
-              ))
-            )}
-          </ul>
-        </aside>
+        <SearchableTokenList
+          tokens={scopeTokens}
+          title="Valid tokens"
+          description="Filter and click to insert into Advanced expression."
+          emptyMessage="No tokens in scope yet."
+          onInsert={insertToken}
+        />
       </div>
     </Modal>
   );

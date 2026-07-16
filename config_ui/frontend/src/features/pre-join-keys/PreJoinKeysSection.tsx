@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
+import { SearchableTokenList } from "@/components/SearchableTokenList";
 import { Button } from "@/components/ui/button";
 import { PreJoinKeyModal } from "@/features/pre-join-keys/PreJoinKeyModal";
 import { useWorkspace } from "@/context/WorkspaceContext";
@@ -195,24 +196,16 @@ export function PreJoinKeysSection({
       )}
 
       {hasRootSource ? (
-        <section className="rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] p-4">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
-            Upstream token pool
-          </h4>
-          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Columns available to the next pre-join key (joined-table columns
-            appear only after that join).
-          </p>
-          <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto font-mono text-xs text-[var(--color-text-muted)]">
-            {tokenPreview.length === 0 ? (
-              <li>None</li>
-            ) : (
-              tokenPreview.map((token) => (
-                <li key={token.value}>{token.label}</li>
-              ))
-            )}
-          </ul>
-        </section>
+        <SearchableTokenList
+          tokens={tokenPreview}
+          title="Upstream token pool"
+          description="Columns available to the next pre-join key (joined-table columns appear only after that join)."
+          emptyMessage="None"
+          searchPlaceholder="Filter upstream tokens…"
+          searchAriaLabel="Filter upstream token pool"
+          className="p-4"
+          listClassName="max-h-40"
+        />
       ) : null}
 
       <PreJoinKeyModal

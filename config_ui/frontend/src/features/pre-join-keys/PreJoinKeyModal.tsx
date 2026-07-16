@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SearchableCombobox } from "@/components/SearchableCombobox";
+import { SearchableTokenList } from "@/components/SearchableTokenList";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { ComboboxOption } from "@/lib/combobox";
+import { insertTokenAtCaret } from "@/lib/filters/insertToken";
 import {
   applyPreJoinKeyRecipe,
   PRE_JOIN_KEY_RECIPES,
@@ -59,6 +61,7 @@ export function PreJoinKeyModal({
   const [draft, setDraft] = useState<BlueprintPreJoinKey>(() =>
     createBlueprintPreJoinKey(),
   );
+  const expressionRef = useRef<HTMLTextAreaElement>(null);
 
   const scopeTokens = useMemo(
     () =>
@@ -176,13 +179,34 @@ export function PreJoinKeyModal({
   };
 
   const insertToken = (token: string) => {
-    setDraft((current) => ({
-      ...current,
-      mode: "advanced",
-      advancedExpression: current.advancedExpression
-        ? `${current.advancedExpression}${token}`
-        : token,
-    }));
+    const el = expressionRef.current;
+    const start = el?.selectionStart ?? null;
+    const end = el?.selectionEnd ?? null;
+    let nextCaret = 0;
+
+    setDraft((current) => {
+      const value = current.advancedExpression;
+      const selectionStart = start ?? value.length;
+      const selectionEnd = end ?? selectionStart;
+      const next = insertTokenAtCaret(
+        value,
+        token,
+        selectionStart,
+        selectionEnd,
+      );
+      nextCaret = next.caret;
+      return {
+        ...current,
+        mode: "advanced",
+        advancedExpression: next.value,
+      };
+    });
+
+    requestAnimationFrame(() => {
+      const textarea = expressionRef.current;
+      textarea?.focus();
+      textarea?.setSelectionRange(nextCaret, nextCaret);
+    });
   };
 
   const qualifiedPreview = draft.outputName.trim()
@@ -368,6 +392,7 @@ export function PreJoinKeyModal({
                 Expression
               </span>
               <Textarea
+                ref={expressionRef}
                 value={draft.advancedExpression}
                 onChange={(event) =>
                   setDraft((current) => ({
@@ -400,32 +425,13 @@ export function PreJoinKeyModal({
           </div>
         </div>
 
-        <aside className="rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] p-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-subtle)]">
-            Upstream tokens
-          </h3>
-          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Click to insert into Advanced expression.
-          </p>
-          <ul className="mt-3 max-h-64 space-y-1 overflow-y-auto font-mono text-xs text-[var(--color-text-muted)]">
-            {scopeTokens.length === 0 ? (
-              <li>Configure root source first.</li>
-            ) : (
-              scopeTokens.map((token) => (
-                <li key={token.value}>
-                  <button
-                    type="button"
-                    className="w-full truncate rounded px-1 py-0.5 text-left hover:bg-[var(--color-surface)] hover:text-[var(--color-accent)]"
-                    onClick={() => insertToken(token.value)}
-                    title={`Insert ${token.label}`}
-                  >
-                    {token.label}
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        </aside>
+        <SearchableTokenList
+          tokens={scopeTokens}
+          title="Upstream tokens"
+          description="Filter and click to insert into Advanced expression."
+          emptyMessage="Configure root source first."
+          onInsert={insertToken}
+        />
       </div>
     </Modal>
   );
