@@ -1,4 +1,8 @@
 import type { BlueprintPreJoinKey } from "@/types/preJoinKeys";
+import {
+  nullZeroDefaultCase,
+  parseCaseScalar,
+} from "@/types/caseDerivations";
 
 export type PreJoinKeyRecipeId = "null_zero_default" | "coalesce_default";
 
@@ -13,21 +17,23 @@ export const PRE_JOIN_KEY_RECIPES: PreJoinKeyRecipe[] = [
     id: "null_zero_default",
     label: "Null or zero → default",
     description:
-      "CASE WHEN column IS NULL OR column = 0 THEN default ELSE column",
+      "Native CASE: null or zero → default, else keep column (step 61)",
   },
   {
     id: "coalesce_default",
     label: "COALESCE-style default",
-    description: "Use default when column is null (fillna)",
+    description: "Use default when column is null (fillna expression)",
   },
 ];
 
+/** @deprecated Prefer nullZeroDefaultCase — kept for display/tests of EXPRESSION form. */
 export function nullZeroDefaultExpression(
   column: string,
   defaultLiteral = "1",
 ): string {
   const col = column.trim() || "alias.column";
-  return `CASE WHEN ${col}.isna() | (${col} == 0) THEN ${defaultLiteral} ELSE ${col} END`;
+  const value = parseCaseScalar(defaultLiteral);
+  return `${col}.fillna(${JSON.stringify(value)}).replace(0, ${JSON.stringify(value)})`;
 }
 
 export function coalesceDefaultExpression(
@@ -52,6 +58,7 @@ export function applyPreJoinKeyRecipe(
       mode: "advanced",
       operation: "CASE_WHEN",
       advancedExpression: coalesceDefaultExpression(column),
+      nativeCase: null,
       args: [],
     };
   }
@@ -60,7 +67,8 @@ export function applyPreJoinKeyRecipe(
     ...draft,
     mode: "advanced",
     operation: "CASE_WHEN",
-    advancedExpression: nullZeroDefaultExpression(column),
+    advancedExpression: "",
+    nativeCase: nullZeroDefaultCase(column),
     args: [],
   };
 }

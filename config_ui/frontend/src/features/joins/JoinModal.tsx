@@ -32,6 +32,7 @@ import {
   findUnavailablePreJoinKeyRefs,
   joinLeftOperandOptions,
   joinLeftRefsAreValid,
+  joinOnOperandOptions,
 } from "@/lib/preJoinKeys/joinOperands";
 import type { Blueprint } from "@/lib/blueprints";
 import type { UploadedSourceFile } from "@/types/files";
@@ -127,6 +128,15 @@ export function JoinModal({
     return qualifiedColumnOptions(draft.alias.trim(), joinFile.columns);
   }, [draft.alias, joinFile]);
 
+  const compoundColumnOptions = useMemo(
+    () =>
+      joinOnOperandOptions(blueprint, sourceFiles, joinIndex, {
+        alias: draft.alias,
+        sourceFileId: draft.sourceFileId,
+      }),
+    [blueprint, draft.alias, draft.sourceFileId, joinIndex, sourceFiles],
+  );
+
   useEffect(() => {
     if (!open) {
       return;
@@ -182,11 +192,11 @@ export function JoinModal({
   }, [draft.conditions, keyPairs, mode]);
 
   const mergeKeyReady = hasMergeKey(previewConditions);
-  const allowedLeft = useMemo(
-    () => new Set(leftColumnOptions.map((option) => option.value)),
-    [leftColumnOptions],
+  const allowedOnColumns = useMemo(
+    () => new Set(compoundColumnOptions.map((option) => option.value)),
+    [compoundColumnOptions],
   );
-  const leftRefsValid = joinLeftRefsAreValid(previewConditions, allowedLeft);
+  const leftRefsValid = joinLeftRefsAreValid(previewConditions, allowedOnColumns);
   const unavailablePreJoinRefs = useMemo(
     () =>
       findUnavailablePreJoinKeyRefs(blueprint, joinIndex, previewConditions),
@@ -348,11 +358,16 @@ export function JoinModal({
               Join ON
             </h3>
             <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-              Left operands use upstream tables (root + prior joins) and{" "}
               <strong className="font-medium text-[var(--color-text)]">
-                Pre-join keys
-              </strong>
-              . Right operands use the joined table only, or a literal.
+                Match columns
+              </strong>{" "}
+              uses upstream / Pre-join keys on the left and the joined table on
+              the right.{" "}
+              <strong className="font-medium text-[var(--color-text)]">
+                Compound rules
+              </strong>{" "}
+              may reference either side on left or right (sample-compatible),
+              and still need ≥1 merge-safe key pair.
             </p>
             <p className="mt-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
               {PRE_JOIN_KEYS_CASE_GUIDANCE}{" "}
@@ -424,10 +439,10 @@ export function JoinModal({
                 }))
               }
               allowExpressions={false}
-              leftColumnOptions={leftColumnOptions}
-              rightColumnOptions={rightColumnOptions}
-              leftLabel="Left (upstream)"
-              rightLabel="Right (joined / literal)"
+              leftColumnOptions={compoundColumnOptions}
+              rightColumnOptions={compoundColumnOptions}
+              leftLabel="Left (upstream / joined)"
+              rightLabel="Right (column / literal)"
               emptyMessage="Add a predicate or group for the join key."
             />
           ) : null}
@@ -451,8 +466,8 @@ export function JoinModal({
           previewConditions.length > 0 &&
           unavailablePreJoinRefs.length === 0 ? (
             <p className="text-xs text-[var(--color-error)]">
-              Join ON references a left column that is not in upstream scope or
-              Pre-join keys.
+              Join ON references a column that is not in upstream scope, the
+              joined table, or Pre-join keys.
             </p>
           ) : null}
         </section>

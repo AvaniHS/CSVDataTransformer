@@ -59,11 +59,40 @@ def _workspace_with_pre_join_key() -> dict:
                         "args": [],
                         "pattern": "",
                         "replacement": "",
-                        "advancedExpression": (
-                            "CASE WHEN c.venture_id.isna() | "
-                            "(c.venture_id == 0) THEN 1 ELSE c.venture_id END"
-                        ),
+                        "advancedExpression": "",
                         "comment": "",
+                        "nativeCase": {
+                            "elseValue": "c.venture_id",
+                            "branches": [
+                                {
+                                    "id": "b1",
+                                    "when": {
+                                        "id": "g1",
+                                        "kind": "group",
+                                        "logic": "OR",
+                                        "conditions": [
+                                            {
+                                                "id": "p1",
+                                                "kind": "predicate",
+                                                "left": "c.venture_id",
+                                                "operator": "IS_NULL",
+                                                "right": "",
+                                                "rightType": "literal",
+                                            },
+                                            {
+                                                "id": "p2",
+                                                "kind": "predicate",
+                                                "left": "c.venture_id",
+                                                "operator": "==",
+                                                "right": "0",
+                                                "rightType": "literal",
+                                            },
+                                        ],
+                                    },
+                                    "then": 1,
+                                }
+                            ],
+                        },
                     }
                 ],
                 "joins": [
@@ -110,11 +139,28 @@ def test_assemble_emits_pre_join_derivations_not_case_on_on() -> None:
     assert blueprint["pre_join_derivations"] == [
         {
             "variable_name": "effective_venture_id",
-            "transform_type": "EXPRESSION",
-            "expression": (
-                "CASE WHEN c.venture_id.isna() | "
-                "(c.venture_id == 0) THEN 1 ELSE c.venture_id END"
-            ),
+            "transform_type": "CASE",
+            "branches": [
+                {
+                    "when": {
+                        "logic": "OR",
+                        "conditions": [
+                            {
+                                "left": "c.venture_id",
+                                "operator": "IS_NULL",
+                            },
+                            {
+                                "left": "c.venture_id",
+                                "operator": "==",
+                                "right": 0,
+                                "right_type": "literal",
+                            },
+                        ],
+                    },
+                    "then": 1,
+                }
+            ],
+            "else": "c.venture_id",
         }
     ]
     assert blueprint["derivations"] == []
@@ -137,7 +183,9 @@ def test_hydrate_restores_pre_join_keys_from_engine_field() -> None:
     assert len(keys) == 1
     assert keys[0]["outputName"] == "effective_venture_id"
     assert keys[0]["mode"] == "advanced"
-    assert "c.venture_id" in keys[0]["advancedExpression"]
+    assert keys[0]["nativeCase"] is not None
+    assert keys[0]["nativeCase"]["elseValue"] == "c.venture_id"
+    assert keys[0]["advancedExpression"] == ""
 
 
 def test_assemble_omits_pre_join_derivations_when_empty() -> None:
@@ -145,3 +193,35 @@ def test_assemble_omits_pre_join_derivations_when_empty() -> None:
     workspace["blueprints"][0]["preJoinKeys"] = []
     config = assemble_engine_config(workspace)
     assert "pre_join_derivations" not in config["blueprints"][0]
+
+
+def test_assemble_collapses_newlines_in_advanced_expression() -> None:
+    workspace = _workspace_with_pre_join_key()
+    workspace["blueprints"][0]["preJoinKeys"] = [
+        {
+            "id": "pk-1",
+            "outputName": "derived_venture_id",
+            "mode": "advanced",
+            "operation": "CASE_WHEN",
+            "args": [],
+            "pattern": "",
+            "replacement": "",
+            "advancedExpression": (
+                "CASE WHEN tbl.venture_id IS NULL OR tbl.venture_id = 0\n"
+                "THEN 1 else tbl.venture_id"
+            ),
+            "comment": "",
+            "nativeCase": None,
+        }
+    ]
+    config = assemble_engine_config(workspace)
+    assert config["blueprints"][0]["pre_join_derivations"] == [
+        {
+            "variable_name": "derived_venture_id",
+            "transform_type": "EXPRESSION",
+            "expression": (
+                "CASE WHEN tbl.venture_id IS NULL OR tbl.venture_id = 0 "
+                "THEN 1 else tbl.venture_id"
+            ),
+        }
+    ]

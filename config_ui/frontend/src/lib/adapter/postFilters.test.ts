@@ -10,14 +10,14 @@ import {
 describe("adaptPostFilterNodes", () => {
   it("keeps expression nodes in sample shape", () => {
     const expression = createFilterExpression();
-    expression.value = "department_name == 'AI Engg'";
+    expression.value = "line_score >= 10";
 
     expect(adaptPostFilterNodes([expression])).toEqual([
-      { type: "expression", value: "department_name == 'AI Engg'" },
+      { type: "expression", value: "line_score >= 10" },
     ]);
   });
 
-  it("converts predicates to unqualified expression form", () => {
+  it("preserves predicates with unqualified target columns", () => {
     const predicate = createFilterPredicate();
     predicate.left = "department_name";
     predicate.operator = "==";
@@ -25,33 +25,57 @@ describe("adaptPostFilterNodes", () => {
     predicate.right = "AI Engg";
 
     expect(adaptPostFilterNodes([predicate])).toEqual([
-      { type: "expression", value: "department_name == 'AI Engg'" },
-    ]);
-  });
-
-  it("converts null checks and groups", () => {
-    const notNull = createFilterPredicate();
-    notNull.left = "employee_id";
-    notNull.operator = "IS_NOT_NULL";
-
-    const cmp = createFilterPredicate();
-    cmp.left = "line_amount";
-    cmp.operator = ">";
-    cmp.rightType = "literal";
-    cmp.right = "0";
-
-    const group = createFilterGroup("AND");
-    group.conditions = [notNull, cmp];
-
-    expect(adaptPostFilterNodes([group])).toEqual([
       {
-        type: "expression",
-        value: "(employee_id.notna()) and (line_amount > 0)",
+        left: "department_name",
+        operator: "==",
+        right: "AI Engg",
+        right_type: "literal",
       },
     ]);
   });
 
-  it("does not emit alias.column or physical alias__column from predicates", () => {
+  it("preserves nested group + expression dual form", () => {
+    const engineering = createFilterPredicate();
+    engineering.left = "dept_kind";
+    engineering.operator = "==";
+    engineering.rightType = "literal";
+    engineering.right = "engineering";
+
+    const nonSales = createFilterPredicate();
+    nonSales.left = "dept_kind";
+    nonSales.operator = "==";
+    nonSales.rightType = "literal";
+    nonSales.right = "non_sales";
+
+    const group = createFilterGroup("OR");
+    group.conditions = [engineering, nonSales];
+
+    const expression = createFilterExpression();
+    expression.value = "line_score >= 10";
+
+    expect(adaptPostFilterNodes([group, expression])).toEqual([
+      {
+        logic: "OR",
+        conditions: [
+          {
+            left: "dept_kind",
+            operator: "==",
+            right: "engineering",
+            right_type: "literal",
+          },
+          {
+            left: "dept_kind",
+            operator: "==",
+            right: "non_sales",
+            right_type: "literal",
+          },
+        ],
+      },
+      { type: "expression", value: "line_score >= 10" },
+    ]);
+  });
+
+  it("does not invent alias.column or alias__column in predicate export", () => {
     const predicate = createFilterPredicate();
     predicate.left = "status";
     predicate.operator = "==";
@@ -59,12 +83,13 @@ describe("adaptPostFilterNodes", () => {
     predicate.right = "ACTIVE";
 
     const adapted = adaptPostFilterNodes([predicate]);
-    const value = String(adapted[0]?.value ?? "");
-    expect(value).not.toMatch(/\./);
-    expect(value).not.toContain("__");
+    expect(JSON.stringify(adapted)).not.toMatch(/\./);
+    expect(JSON.stringify(adapted)).not.toContain("__");
     expect(adapted[0]).toEqual({
-      type: "expression",
-      value: "status == 'ACTIVE'",
+      left: "status",
+      operator: "==",
+      right: "ACTIVE",
+      right_type: "literal",
     });
   });
 });

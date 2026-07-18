@@ -1,30 +1,30 @@
 import type { ComboboxOption } from "@/lib/combobox";
 import {
   columnOptionsForScopes,
-  upstreamScopesForJoin,
   type AliasScope,
 } from "@/lib/joins/scope";
+import { rootAliasForPreJoinKeys } from "@/lib/preJoinKeys/labels";
 import type { Blueprint } from "@/lib/blueprints";
 import type { UploadedSourceFile } from "@/types/files";
 import {
-  beforeJoinIndexForKeyIndex,
   toPreJoinKeyQualifiedRef,
   type BlueprintPreJoinKey,
 } from "@/types/preJoinKeys";
 
 /**
- * Upstream alias scopes for a pre-join key at `keyIndex`.
- * Includes root + joins before this key's slot — never the table being joined next.
+ * Upstream alias scopes for a pre-join key.
+ * Engine evaluates all pre-join keys on the root frame before joins — root only.
  */
 export function upstreamScopesForPreJoinKey(
   blueprint: Blueprint,
-  keyIndex: number,
+  _keyIndex?: number,
 ): AliasScope[] {
-  const beforeJoinIndex = Math.min(
-    beforeJoinIndexForKeyIndex(keyIndex),
-    blueprint.joins.length,
-  );
-  return upstreamScopesForJoin(blueprint, beforeJoinIndex);
+  const rootAlias = blueprint.sources.rootAlias.trim();
+  const rootFileId = blueprint.sources.rootSourceFileId;
+  if (!rootFileId || !rootAlias) {
+    return [];
+  }
+  return [{ alias: rootAlias, sourceFileId: rootFileId }];
 }
 
 export function upstreamColumnOptionsForPreJoinKey(
@@ -44,15 +44,12 @@ export function priorPreJoinKeyTokenOptions(
   keyIndex: number,
   excludeId?: string,
 ): ComboboxOption[] {
+  const alias = rootAliasForPreJoinKeys(blueprint);
   return keys
     .slice(0, Math.max(0, keyIndex))
     .filter((key) => key.id !== excludeId)
     .filter((key) => key.outputName.trim().length > 0)
-    .map((key, index) => {
-      const scopes = upstreamScopesForPreJoinKey(blueprint, index);
-      const alias =
-        scopes[scopes.length - 1]?.alias ??
-        (blueprint.sources.rootAlias.trim() || "root");
+    .map((key) => {
       const ref = toPreJoinKeyQualifiedRef(alias, key.outputName.trim());
       return {
         value: ref,
@@ -62,7 +59,7 @@ export function priorPreJoinKeyTokenOptions(
     });
 }
 
-/** Column tokens + earlier pre-join key outputs (upstream only). */
+/** Column tokens + earlier pre-join key outputs (root only). */
 export function scopeTokensForPreJoinKey(
   blueprint: Blueprint,
   sourceFiles: UploadedSourceFile[],

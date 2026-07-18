@@ -1,11 +1,27 @@
-import { parseLiteralList } from "@/lib/adapter/cast";
+import { parseLiteral, parseLiteralList } from "@/lib/adapter/cast";
+import {
+  assertEngineFilterDialect,
+  type FilterDialectScope,
+} from "@/lib/adapter/filterDialect";
 import type { FilterNode } from "@/types/filters";
 import { NULL_FILTER_OPERATORS } from "@/types/filters";
 
 export type EngineFilterItem = Record<string, unknown>;
 
-export function adaptFilterNodes(nodes: FilterNode[]): EngineFilterItem[] {
-  return nodes.map((node) => adaptFilterNode(node));
+/**
+ * Adapt wizard filter nodes to engine filter items and freeze the sample
+ * dialect for the given scope (step **59**).
+ */
+export function adaptFilterNodes(
+  nodes: FilterNode[],
+  scope: FilterDialectScope = "pre",
+): EngineFilterItem[] {
+  const adapted = nodes.map((node) => adaptFilterNode(node));
+  assertEngineFilterDialect(adapted, {
+    scope,
+    fieldPrefix: scope === "post" ? "post_filters" : "filters",
+  });
+  return adapted;
 }
 
 function adaptFilterNode(node: FilterNode): EngineFilterItem {
@@ -19,7 +35,7 @@ function adaptFilterNode(node: FilterNode): EngineFilterItem {
   if (node.kind === "group") {
     return {
       logic: node.logic,
-      conditions: adaptFilterNodes(node.conditions),
+      conditions: node.conditions.map((child) => adaptFilterNode(child)),
     };
   }
 
@@ -33,11 +49,14 @@ function adaptFilterNode(node: FilterNode): EngineFilterItem {
     };
   }
 
-  const right =
-    node.rightType === "literal" &&
-    (node.operator === "IN" || node.operator === "NOT_IN")
-      ? parseLiteralList(node.right)
-      : node.right;
+  let right: unknown = node.right;
+  if (node.rightType === "literal") {
+    if (node.operator === "IN" || node.operator === "NOT_IN") {
+      right = parseLiteralList(node.right);
+    } else if (typeof node.right === "string") {
+      right = parseLiteral(node.right);
+    }
+  }
 
   return {
     left: node.left,

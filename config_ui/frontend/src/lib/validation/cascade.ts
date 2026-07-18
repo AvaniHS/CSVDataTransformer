@@ -9,7 +9,7 @@ import {
 } from "@/lib/joins/conditions";
 import {
   findUnavailablePreJoinKeyRefs,
-  joinLeftOperandOptions,
+  joinOnOperandOptions,
 } from "@/lib/preJoinKeys/joinOperands";
 import {
   columnOptionsForScopes,
@@ -20,6 +20,7 @@ import { mappingHasError } from "@/lib/mappings";
 import type { UploadedSourceFile } from "@/types/files";
 import type { FilterNode } from "@/types/filters";
 import { NULL_FILTER_OPERATORS } from "@/types/filters";
+import { isValidDerivationVariableName } from "@/types/derivations";
 import type {
   ValidationIssue,
   ValidationReport,
@@ -274,7 +275,7 @@ function scanBlueprint(
       seenPreJoinNames.add(lower);
     }
 
-    if (key.mode === "advanced" && !key.advancedExpression.trim()) {
+    if (key.mode === "advanced" && !key.advancedExpression.trim() && !key.nativeCase) {
       issues.push(
         issue(
           blueprint,
@@ -311,12 +312,12 @@ function scanBlueprint(
       );
     }
 
-    const leftColumns = columnSet(
-      joinLeftOperandOptions(blueprint, sourceFiles, joinIndex).map(
+    const onColumns = columnSet(
+      joinOnOperandOptions(blueprint, sourceFiles, joinIndex, join).map(
         (option) => option.value,
       ),
     );
-    const rightColumns = columnSet(
+    const joinedOnlyColumns = columnSet(
       file && join.alias.trim()
         ? columnOptionsForScopes(
             [{ alias: join.alias.trim(), sourceFileId: join.sourceFileId }],
@@ -341,10 +342,11 @@ function scanBlueprint(
       );
     }
 
+    // Compound ON may place joined-table cols on the left (sample contract).
     scanFilterNodes(
       join.conditions,
-      leftColumns,
-      rightColumns,
+      onColumns,
+      onColumns,
       blueprint,
       "joins",
       issues,
@@ -352,8 +354,8 @@ function scanBlueprint(
 
     scanFilterNodes(
       join.preFilters,
-      rightColumns,
-      rightColumns,
+      joinedOnlyColumns,
+      joinedOnlyColumns,
       blueprint,
       "pre-filters",
       issues,
@@ -377,10 +379,19 @@ function scanBlueprint(
           "Derivation variable name is required",
         ),
       );
+    } else if (!isValidDerivationVariableName(derivation.variableName)) {
+      issues.push(
+        issue(
+          blueprint,
+          "derivations",
+          derivation.id,
+          `Derivation name "${derivation.variableName.trim()}" is invalid — use letters, numbers, underscore only (no spaces)`,
+        ),
+      );
     }
 
     if (derivation.mode === "advanced") {
-      if (!derivation.advancedExpression.trim()) {
+      if (!derivation.advancedExpression.trim() && !derivation.nativeCase) {
         issues.push(
           issue(
             blueprint,
@@ -389,7 +400,7 @@ function scanBlueprint(
             "Advanced expression is empty",
           ),
         );
-      } else {
+      } else if (derivation.advancedExpression.trim()) {
         for (const match of derivation.advancedExpression.matchAll(
           QUALIFIED_REF,
         )) {
@@ -484,16 +495,29 @@ function scanBlueprint(
   const columnOptions = blueprintScopeColumnOptions(blueprint, sourceFiles);
   for (const mapping of blueprint.mappings) {
     if (mappingHasError(mapping, columnOptions, derivOptions)) {
-      issues.push(
-        issue(
-          blueprint,
-          "mapping",
-          mapping.id,
-          mapping.targetColumn.trim()
-            ? `Mapping for ${mapping.targetColumn} has an invalid value source`
-            : "Mapping row is missing a target column",
-        ),
-      );
+      let message = mapping.targetColumn.trim()
+        ? `Mapping for ${mapping.targetColumn} has an invalid value source`
+        : "Mapping row is missing a target column";
+      if (
+        mapping.sourceType === "DERIVED" &&
+        mapping.sourceValue.trim() &&
+        !/^[a-zA-Z_][\w]*$/.test(
+          mapping.sourceValue.trim().replace(/^deriv\./, ""),
+        )
+      ) {
+        message = mapping.targetColumn.trim()
+          ? `Mapping for ${mapping.targetColumn}: invalid DERIVED reference (use deriv.name — letters/numbers/underscore only)`
+          : "Mapping row has an invalid DERIVED reference (use deriv.name)";
+      } else if (
+        mapping.sourceType === "DERIVED" &&
+        mapping.sourceValue.trim() &&
+        !mapping.sourceValue.trim().startsWith("deriv.")
+      ) {
+        message = mapping.targetColumn.trim()
+          ? `Mapping for ${mapping.targetColumn}: Derived column must be deriv.{name}, not "${mapping.sourceValue.trim()}"`
+          : `Derived column must be deriv.{name}, not "${mapping.sourceValue.trim()}"`;
+      }
+      issues.push(issue(blueprint, "mapping", mapping.id, message));
     }
   }
 

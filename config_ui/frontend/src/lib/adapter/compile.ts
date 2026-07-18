@@ -13,6 +13,7 @@ import {
   LOCAL_FILE_CONNECTION_TYPE,
   type UploadedSourceFile,
 } from "@/types/files";
+import { normalizeDerivedMappingRef } from "@/types/derivations";
 import type { SessionMetadata } from "@/types/session";
 import type { BlueprintMapping } from "@/types/mappings";
 
@@ -44,9 +45,16 @@ function adaptMapping(mapping: BlueprintMapping): Record<string, unknown> | null
 
   if (mapping.sourceType === "DERIVED") {
     sourceType = "DERIVED";
+    const normalized = normalizeDerivedMappingRef(sourceValue);
+    if (!normalized) {
+      return null;
+    }
+    sourceValue = normalized;
   } else if (mapping.sourceType === "CONSTANT") {
     sourceType = "EXPRESSION";
     sourceValue = quoteConstantLiteral(sourceValue);
+  } else if (mapping.sourceType === "EXPRESSION") {
+    sourceType = "EXPRESSION";
   }
 
   if (!sourceValue) {
@@ -81,16 +89,18 @@ function adaptBlueprint(
 
   const joins = blueprint.joins.map((join) => {
     const file = resolveSourceFile(sourceFiles, join.sourceFileId);
-    return {
+    const row: Record<string, unknown> = {
       join_type: join.joinType,
       connection_ref: LOCAL_FILE_CONNECTION_REF,
       file_name: file?.fileName ?? "",
       alias: join.alias.trim(),
-      conditions: adaptFilterNodes(join.conditions),
-      ...(join.preFilters.length > 0
-        ? { pre_filters: adaptFilterNodes(join.preFilters) }
-        : { pre_filters: [] }),
+      conditions: adaptFilterNodes(join.conditions, "join"),
     };
+    // Sample-shaped: omit empty join pre_filters (step 64).
+    if (join.preFilters.length > 0) {
+      row.pre_filters = adaptFilterNodes(join.preFilters, "join");
+    }
+    return row;
   });
 
   const derivations = blueprint.derivations
@@ -121,7 +131,7 @@ function adaptBlueprint(
       },
       joins,
     },
-    pre_filters: adaptFilterNodes(blueprint.rootPreFilters),
+    pre_filters: adaptFilterNodes(blueprint.rootPreFilters, "pre"),
     ...(preJoinDerivations.length > 0
       ? { [PRE_JOIN_DERIVATIONS_FIELD]: preJoinDerivations }
       : {}),

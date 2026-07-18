@@ -7,6 +7,10 @@ import {
 } from "@/lib/derivations/scope";
 import type { UploadedSourceFile } from "@/types/files";
 import type { InferredColumnType } from "@/types/files";
+import {
+  isValidDerivedMappingRef,
+  normalizeDerivedMappingRef,
+} from "@/types/derivations";
 import type { BlueprintMapping, MappingCastUi } from "@/types/mappings";
 import {
   createBlueprintMapping,
@@ -95,11 +99,14 @@ export function mappingHasError(
     if (!mapping.sourceValue.trim()) {
       return true;
     }
-    return !derivationOptions.some(
-      (option) => option.value === mapping.sourceValue,
-    );
+    const normalized = normalizeDerivedMappingRef(mapping.sourceValue);
+    if (!normalized || !isValidDerivedMappingRef(normalized)) {
+      return true;
+    }
+    return !derivationOptions.some((option) => option.value === normalized);
   }
 
+  // CONSTANT and EXPRESSION: non-blank value only (no pool membership).
   return !mapping.sourceValue.trim();
 }
 

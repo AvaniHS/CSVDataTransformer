@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createBlueprint } from "@/lib/blueprints";
-import {
-  applyPreJoinKeyRecipe,
-  nullZeroDefaultExpression,
-} from "@/lib/preJoinKeys/recipes";
+import { applyPreJoinKeyRecipe } from "@/lib/preJoinKeys/recipes";
 import { scopeTokensForPreJoinKey } from "@/lib/preJoinKeys/scope";
 import { createBlueprintPreJoinKey } from "@/types/preJoinKeys";
 import type { UploadedSourceFile } from "@/types/files";
@@ -92,10 +89,9 @@ describe("preJoinKeys recipes", () => {
 
     expect(next.mode).toBe("advanced");
     expect(next.operation).toBe("CASE_WHEN");
-    expect(next.advancedExpression).toBe(
-      nullZeroDefaultExpression("c.venture_id"),
-    );
-    expect(next.advancedExpression).toContain("c.venture_id");
-    expect(next.advancedExpression).toContain("THEN 1");
+    expect(next.nativeCase).not.toBeNull();
+    expect(next.nativeCase?.elseValue).toBe("c.venture_id");
+    expect(next.nativeCase?.branches[0]?.then).toBe(1);
+    expect(next.advancedExpression).toBe("");
   });
 });
