@@ -3,9 +3,9 @@
 
 | Field         | Value                                                  |
 | ------------- | ------------------------------------------------------ |
-| Version       | 0.9                                                    |
-| Status        | **Phase 1 complete** — engine Phase 9 alignment pending |
-| Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.7 (Phase 9 in progress) |
+| Version       | 0.12                                                   |
+| Status        | **Phase 1 complete** — Phase 9 polish **57–69** done; **Phase 10** (per-join left/right keys) contract locked — see parent CR |
+| Parent engine | [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) v1.8 (Phase 10 CR locked) |
 
 
 ---
@@ -14,7 +14,7 @@
 
 A **web UI** that lets users build valid CSV Data Transformer config JSON files by uploading source CSVs and target CSV templates, configuring transforms through **searchable dropdowns** and guided forms, then **previewing, validating, and downloading** the config.
 
-- **Contract:** Exported JSON must match the **structure and reference style** of engine samples — primarily [`sampleConfig.json`](../sampleConfig.json), plus other engine samples when they demonstrate a feature (e.g. post-filter expression in `samples/manual_advanced`).
+- **Contract:** Exported JSON must match the **structure and reference style** of engine samples — primarily [`sampleConfig.json`](../sampleConfig.json), plus other engine samples when they demonstrate a feature (e.g. dual post-filters, native CASE, mapping EXPRESSION formulas in `samples/manual_advanced`).
 - Generated output must also conform to [`schema/config.schema.json`](../schema/config.schema.json). Prefer **sample-shaped** JSON over inventing engine behavior the samples never show.
 - **Independence:** Config UI and the transformation engine deploy and evolve separately. Phase 1 UI work changes files **only under `config_ui/`**. Do not modify `csv_data_transformer/` (or parent tests) to “make the UI work.” Gaps vs the engine belong in §10 (transformer clarity), not silent engine patches.
 - The UI may use any internal UX or adapters needed; the **downloaded** `config.json` must look like sample-compatible engine JSON.
@@ -444,10 +444,14 @@ Config UI must not put SQL `CASE` / free-form expressions on join ON. Pre-join k
 | Key list | Section panel + Add key | Ordered list per blueprint |
 | Output name | Text input | e.g. `effective_venture_id` — unique within upstream scope |
 | Builder | Visual (default) + Advanced | Reuse derivation builder patterns (§5.3.6) |
-| Scope | Auto | **Upstream only:** `root_table` + preceding joins (`joins[0..n-1]`). No columns from the table **being joined** in this step |
-| Reference form | Token pool | Qualified `alias.column` e.g. `c.effective_venture_id` — same style as other wizard tokens |
+| Scope | Auto | **Root frame only** (engine runs all `pre_join_derivations` before joins). Token pool = root `alias.column` + earlier pre-join key outputs. No joined-table columns (step **65**). |
+| Reference form | Token pool | Qualified `{root_alias}.{variable_name}` e.g. `c.effective_venture_id` — same style as other wizard tokens |
 
 **Export (step 49 / 56):** emit blueprint field `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / REGEXP / CASE fields) **after** `pre_filters`, **not** inside `joins[].conditions` or post-join `derivations[]`. Omit when empty. Join ON references the materialized `{root_alias}.{variable_name}` only. **Official contract:** parent [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) §2.3.5 / Phase **9.21** (schema + runtime accept the field).
+
+**Native CASE (step 61):** imported and recipe-built CASE keys use engine `transform_type: "CASE"` (`branches` / `when` / `then` / `else` / optional `comment`) via blueprint `nativeCase`. Do not flatten CASE to empty EXPRESSION. Null/zero → default recipe emits native CASE; COALESCE-style recipe may remain EXPRESSION. **UI preview** of native CASE is a single line with spaces (no `\n` in the preview string — step **66**).
+
+**Advanced EXPRESSION whitespace (step 66):** multi-line Advanced editors may wrap for readability; FE/BE adapters collapse newlines/tabs to single spaces on export so engine JSON expressions are single-line.
 
 **Builder modes (parity with derivations where applicable):**
 
@@ -458,26 +462,25 @@ Config UI must not put SQL `CASE` / free-form expressions on join ON. Pre-join k
 
 Mode switching follows derivation rules: Visual → Advanced serializes when possible; Advanced → Visual confirms overwrite.
 
-**Join integration (§5.3.5):**
+**Join integration (§5.3.5 / step 65):**
 
-- **Match columns** left operand dropdown includes raw upstream columns **and** pre-join key outputs for the current upstream scope.
-- **Compound rules** left operands include pre-join keys; right operands unchanged (joined table or literal).
-- Pre-join keys are **reusable** across multiple joins on the same blueprint when scope allows (e.g. root key used before first join; keys after join *n* visible to join *n+1* only if defined before that join in the ordered list).
+- **Match columns** left operand dropdown includes raw upstream columns **and** all named pre-join key outputs (listed **first** so they are not buried under long column lists).
+- **Compound rules** left operands include the same pre-join keys; right operands unchanged (joined table or literal).
+- Every pre-join key is available on **every** join ON — engine evaluates the full `pre_join_derivations[]` list on the root frame before the join loop. Refs are always `{root_alias}.{variable_name}`.
 
 **Examples the UI must support:**
 
 | User intent | Pre-join key | Join ON |
 | ----------- | ------------ | ------- |
-| Null/zero venture id → default 1 | `CASE WHEN c.venture_id IS NULL OR c.venture_id = 0 THEN 1 ELSE c.venture_id` → `c.effective_venture_id` | `c.effective_venture_id == v.id` |
-| COALESCE-style default | Visual COALESCE / CASE recipe on upstream column | `alias.coalesced_key == joined.id` |
-| Multi-step joins | Key on root used in join 1; second key after join 1 used in join 2 | Simple equality per join |
+| Null/zero venture id → default 1 | Native CASE (`IS_NULL` OR `== 0` → default, else column) → `c.effective_venture_id` | `c.effective_venture_id == v.id` |
+| COALESCE-style default | EXPRESSION / fillna-style recipe on upstream column | `alias.coalesced_key == joined.id` |
+| Multiple keys / multiple joins | Several root keys before any join | Each join may reference any named root key |
 
 **Validation (UI + cascade):**
 
 - Output name required, unique per blueprint pre-join key list.
-- Builder must reference only in-scope upstream columns.
-- Joins that reference a pre-join key must do so **after** that key appears in the ordered pre-join list (or key is defined before the join index in export order).
-- Cascade plain-language errors for missing/broken pre-join key refs.
+- Builder must reference only root-scoped columns / earlier pre-join keys.
+- Cascade plain-language errors for missing/renamed pre-join key refs on Join ON.
 
 **Relationship to step 45:** the Join ON Null/zero helper was interim and is **removed in step 50**; CASE-like keys live only in Pre-join keys.
 
@@ -535,9 +538,10 @@ Groups may **nest** (e.g. `(A AND B) OR (C AND D)`).
 
 | Field      | Control                    | Scope rule                                              |
 | ---------- | -------------------------- | ------------------------------------------------------- |
-| Left       | Searchable dropdown        | `root_table` + preceding joins (through `joins[n-1]`)   |
+| Left (Match) | Searchable dropdown      | `root_table` + preceding joins + **Pre-join keys**      |
+| Left (Compound) | Searchable dropdown   | Same as Match **or** the table being joined (sample-compatible post-merge predicates) |
 | Operator   | Searchable dropdown — full engine set | See operators below                                     |
-| Right      | Searchable dropdown or literal input  | Column from table **being joined**, or literal constant |
+| Right      | Searchable dropdown or literal input  | Joined table (Match); upstream ∪ joined ∪ literal (Compound) |
 | Right type | Auto or explicit           | `column` or `literal`                                   |
 
 
@@ -592,13 +596,13 @@ Calculated fields after joins, before mapping. Opened via modal or inline panel.
 - Visual → Advanced: serialize visual state to text when possible.
 - Advanced → Visual: confirm *"Switching back to Visual Builder may overwrite your custom advanced query. Proceed?"*
 
-Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REGEXP_REPLACE` per parent §2.3.6).
+Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REGEXP_REPLACE` per parent §2.3.6). Engine-native `CASE` (ordered `branches` / `when` / `then` / `else`) is preserved on import/export (step **61**) via `nativeCase` on the blueprint model — not flattened to empty EXPRESSION.
 
 #### 5.3.7 Post-filters
 
 **Pipeline fact (must not drift):** `post_filters` run **after** `mappings` on the **target** DataFrame. Emitted JSON keeps engine order (mappings before `post_filters`).
 
-**Sample-backed shape:** Engine samples with a non-empty post-filter use **expression + unqualified target column** (e.g. `"line_amount > 0"`). Do **not** emit `alias.column` or `alias__column` in post-filters.
+**Sample-backed shape:** Engine samples use **predicate / nested group and/or expression** on **unqualified target columns** (e.g. `"line_amount > 0"`). Do **not** emit `alias.column` or `alias__column` in post-filters.
 
 **Business intent vs placement:**
 
@@ -609,7 +613,7 @@ Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REG
 
 Post-filters are **not** a multi-table working-set filter with `emp.*` / `dept.*`. Cross-table logic is: join (+ optional join pre-filters) → map needed columns onto the target → filter those target names.
 
-**Locked product preference (step 40):**
+**Locked product preference (steps 40 / 58):**
 
 | Topic | Decision |
 | ----- | -------- |
@@ -617,7 +621,7 @@ Post-filters are **not** a multi-table working-set filter with `emp.*` / `dept.*
 | Step placement | **Post-filters after Mapping** in the step navigator so “post” matches pipeline timing |
 | Copy | Filters apply to **output / mapped target columns**, not source aliases |
 | UI forms | Predicate / group / expression allowed in the wizard (§3.2) |
-| Export (step **42**) | Adapter emits **sample-compatible** JSON: `{ "type": "expression", "value": "<target_column …>" }` with unqualified names. Wizard may keep predicates for UX. |
+| Export (step **58**) | Adapter emits **dual sample-compatible** JSON: predicate / nested group **and** `{ "type": "expression", "value": "…" }` with unqualified target names. Do **not** flatten post-filters to a single form. |
 
 #### 5.3.8 Mapping grid
 
@@ -625,24 +629,25 @@ Dense spreadsheet table — each row = one `mappings[]` object.
 
 **Value sources (per target column):** every mapped target column is populated from **exactly one** of:
 
-| User choice | UI label (suggested) | `source_type` | `source_value` |
+| User choice | UI label (suggested) | Engine `source_type` | `source_value` |
 |---|---|---|---|
 | **Source column** | Source column | `DIRECT` | Qualified column, e.g. `emp.email`, `dept.name` |
 | **Derived column** | Derived column | `DERIVED` | Derivation reference, e.g. `deriv.full_name` |
-| **Hard-coded value** | Constant | `CONSTANT` | Literal typed by user, e.g. `USA`, `0`, `ACTIVE` |
+| **Hard-coded value** | Constant | `EXPRESSION` (quoted literal) | User types `USA`; adapter emits `'USA'` |
+| **Expression (advanced)** | Expression (advanced) | `EXPRESSION` (formula) | Pandas formula as-is, e.g. `ord.qty.where(ord.qty < 0)` (step **62**) |
 
-No other mapping modes in Phase 1. Complex formulas belong in **derivations** (§5.3.6); the mapping row then references the derived output via **Derived column**.
+Guided modes remain Source / Derived / Constant. Complex reusable formulas still belong in **derivations** (§5.3.6) when a named `deriv.*` is preferred; mapping EXPRESSION is for one-off engine formulas and lossless import of sample `EXPRESSION` rows that are not pure quoted literals.
 
 **Layout:** full-width scroll, sticky header (`sticky top-0`), compact padding (`py-1 px-2` equivalent). Tab advances cells; arrow keys navigate.
 
 | Column | Control | JSON key | Rules |
 |---|---|---|---|
 | Target Column | Text input | `target_column` | Unique, required |
-| Value source | Searchable dropdown | `source_type` | `DIRECT` \| `DERIVED` \| `CONSTANT`. Default `DIRECT` |
+| Value source | Searchable dropdown | `source_type` | UI: `DIRECT` \| `DERIVED` \| `CONSTANT` \| `EXPRESSION`. Default `DIRECT` |
 | Value | Control varies by source | `source_value` | See table below |
 | Cast To | Searchable dropdown | `cast_to` | UI: `str`, `int`, `float`, `bool`. Adapter → engine dtypes (`int64`, `float64`, …) |
 | Nullable | Toggle | `is_nullable` | Default `true` |
-| Default if null | Optional text | `default_value` | Fallback when a **source** or **derived** value is null (not used for **constant** rows) |
+| Default if null | Optional text | `default_value` | Fallback when a **source**, **derived**, or **expression** value is null (not used for **constant** rows) |
 | Actions | Trash icon | — | Delete row |
 
 **Value control by source:**
@@ -650,8 +655,13 @@ No other mapping modes in Phase 1. Complex formulas belong in **derivations** (�
 | Source | UI control | Options / input |
 |---|---|---|
 | **Source column** | Searchable dropdown | All `root_table` and `joins[]` columns (`emp.first_name`, `dept.code`, …) |
-| **Derived column** | Searchable dropdown (or link to §5.3.6) | Saved derivations only (`deriv.{name}`) |
-| **Hard-coded value** | Plain text input | User-typed literal; adapter emits engine-valid constant mapping |
+| **Derived column** | Searchable dropdown (or link to §5.3.6) | Saved derivations only (`deriv.{name}`); name must be a G0 identifier (step **69**) |
+| **Hard-coded value** | Plain text input | User-typed literal; adapter emits quoted `EXPRESSION` literal |
+| **Expression (advanced)** | Monospace text input | Formula as stored in engine JSON; no auto-quoting (step **62**) |
+
+**Import rule (step 62):** engine `EXPRESSION` whose entire `source_value` is a single quoted string literal hydrates as **Constant**; any other `EXPRESSION` hydrates as **Expression (advanced)** and must not be unquoted into a constant.
+
+**DERIVED G0 refs (step 69):** engine accepts only `source_type: "DERIVED"` with `source_value` matching `deriv.{name}` where `{name}` is `[a-zA-Z_][\w]*` (no spaces/hyphens). Derivation output names must follow the same rule. FE/BE adapters normalize a bare identifier to `deriv.{name}` on export; invalid refs fail cascade / `ConfigBuildError` with a plain-language message (not a silent omit).
 
 **Type inference (optional helper):** when value source is **Source column**, infer `cast_to` from sample data; user can override per row.
 
@@ -659,7 +669,8 @@ No other mapping modes in Phase 1. Complex formulas belong in **derivations** (�
 
 - Changing value source clears `source_value` immediately.
 - Red highlight when `target_column` is blank, or when **Source column** / **Derived column** references a deleted alias, column, or derivation.
-- **Hard-coded value** rows skip column/derivation pool validation (literal only).
+- **Derived column** rows also error when the ref is not a valid `deriv.name` identifier (step **69**).
+- **Hard-coded value** and **Expression (advanced)** rows skip column/derivation pool validation (value text only).
 
 **Use case D:** same source as root across multiple blueprints; different mapping sets per blueprint.  
 **Use case C:** each blueprint picks its own source subset and target file.
@@ -697,7 +708,8 @@ Users often need a clean slate after a failed experiment or when switching to a 
 | 2   | **Join operand scope** — enforced per §5.3.5 predicate row rules.                                                                                                                                                                                                |
 | 3   | **Sequence sync** — blueprint reorder updates all `sequence_order` values.                                                                                                                                                                                       |
 | 4   | **G0 on export** — compiled JSON must pass `schema/config.schema.json`.                                                                                                                                                                                          |
-| 5   | **Round-trip** — load → edit → re-export must preserve valid configs for all UI-supported features.                                                                                                                                                              |
+| 5   | **Round-trip** — load → edit → re-export must preserve UI-supported features, including dual post-filters, native CASE, and mapping EXPRESSION formulas (§5.3.7–§5.3.8). |
+| 6   | **Compact validation banner (step 68)** — blocking issues stay compact by default (summarize repeated mapping source errors); provide **Show details** / **Hide details** to list every message. Do not let long issue lists crowd out the active step body. |
 
 
 ---
@@ -710,15 +722,19 @@ The UI may use simplified labels; the adapter must emit **sample-compatible** en
 | UI concept | Engine target |
 |---|---|
 | Source column | `source_type: DIRECT`, `source_value: "{alias}.{column}"` |
-| Derived column | `source_type: DERIVED`, `source_value: "deriv.{variable_name}"` |
-| Hard-coded value | `source_type: CONSTANT` → adapter maps to engine-legal constant (e.g. `EXPRESSION` literal per parent §2.3.7) |
-| Visual derivation ops | `derivations[].transform_type` + fields per parent §2.3.6 |
+| Derived column | `source_type: DERIVED`, `source_value: "deriv.{variable_name}"` (bare identifiers normalized; invalid identifiers rejected — step **69**) |
+| Hard-coded value | UI `CONSTANT` → engine `EXPRESSION` quoted literal (e.g. `'USA'`) |
+| Expression (advanced) | UI `EXPRESSION` → engine `EXPRESSION` formula as-is (step **62**); never auto-quoted |
+| Native CASE (derivation / pre-join) | `transform_type: CASE` with ordered `branches` / `when` / `then` / `else` / optional `comment` (step **61**); hydrate into `nativeCase` |
+| Advanced EXPRESSION whitespace | Collapse newlines/tabs to spaces on export for derivations / pre-join keys (step **66**); native CASE remains structured (not a multi-line string) |
+| Visual derivation ops | `derivations[].transform_type` + fields per parent §2.3.6 (`EXPRESSION`, `CASE`, `REGEXP_REPLACE`) |
 | `cast_to` shorthand | `str`, `int64`, `float64`, `datetime64[ns]` |
 | Connections | Auto-generate `LOCAL_FILE_DIRECTORY` entry with uploaded `file_name` refs |
+| Pre-join keys | Official `pre_join_derivations[]` after `pre_filters`; omit when empty (steps **49** / **56**) |
 | Join pre_filters | `joins[].pre_filters` with that join’s `alias.column` only |
 | Root pre_filters | `blueprint.pre_filters` with root `alias.column` only |
-| Post-filters | After `mappings` in emitted JSON; **unqualified target** names; prefer sample expression shape when exporting |
-| Filter expression dialect (export) | Pre/join predicates & mapping refs: `alias.column`. Post-filter expressions: bare `target_column`. Do not emit physical `alias__column` in downloaded JSON |
+| Post-filters | After `mappings` in emitted JSON; dual form (predicate/group **and** expression); **unqualified target** names only (step **58**) |
+| Filter expression dialect (export, step **59**) | Frozen sample dialect: pre/join refs `alias.column`; post-filter refs bare `target_column`; fail export if physical `alias__column` (or qualified names in post-filters) appears. Token insert uses the same forms. |
 
 
 ---
@@ -770,14 +786,14 @@ If a wizard capability is **not** demonstrated in samples, either (a) adapt expo
 
 ### 10.2 Engine contract items (Phase 9 — resolved)
 
-Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Items **1–5** below are **resolved** by the engine (confirmed in parent **9.21**). Official pre-join field: `pre_join_derivations[]`. Config UI follow-ups **57–60** (sample re-bind, dual post-filter export, dialect freeze) remain on the checklist as needed.
+Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Items **1–5** below are **resolved** by the engine (confirmed in parent **9.21**). Official pre-join field: `pre_join_derivations[]`. Config UI follow-ups **57–64** and polish **65–69** are complete (sample re-bind, dual post-filters, dialect freeze, native CASE, mapping EXPRESSION, contract-doc sync, `manual_advanced` acceptance, join-dropdown pre-join keys, expression whitespace, CASE preview, validation expand, DERIVED mapping G0 refs).
 
 | # | Topic | Decision / status |
 | - | ----- | ----------------- |
 | 1 | **Post-filter predicates** | **Resolved** (engine **9.4**) — nested predicate/group **and** expression on unqualified target columns. Sample A.3 demonstrates both. UI dual export: checklist **58**. |
 | 2 | **Post-filter meaning** | **Resolved** (engine **9.4**) — after mappings on **target** columns only. Cross-table → source/join `pre_filters`. |
 | 3 | **Filter expression dialect** | **Resolved** (engine **9.4** + samples) — prefer `alias.column` (pre) / bare target names (post). UI freeze emit: checklist **59**. |
-| 4 | **Pre-join computed keys** | **Resolved** (engine **9.1** / **9.6–9.9** / **9.21**) — official field `pre_join_derivations[]` after `pre_filters`, before joins; schema + runtime accept it. UI export is first-class (checklist **56**). |
+| 4 | **Pre-join computed keys** | **Phase 9 resolved** via blueprint `pre_join_derivations[]`. **Superseded for new work by Phase 10** — per-join `left_derivations` / `right_derivations` ([`docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md`](../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md)). Top-level field deprecated with migrate-on-import. |
 | 5 | **Expression join ON** | **Resolved / rejected** (engine **9.2–9.3**) — predicates/groups only; CASE-like keys via `pre_join_derivations`. |
 | 6 | **Kitchen-sink sample** | **Resolved / shipped** — [`sampleConfig.json`](../sampleConfig.json) Option A catalog is the primary UI contract. |
 
@@ -793,6 +809,7 @@ Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Ite
 | `[docs/CONFIG_TEMPLATE.md](../docs/CONFIG_TEMPLATE.md)`     | Config field reference                           |
 | `[schema/config.schema.json](../schema/config.schema.json)` | Output JSON Schema                               |
 | `[sampleConfig.json](../sampleConfig.json)`                 | Primary sample structure (UI contract)           |
+| `[docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md](../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md)` | Phase 10 CR — per-join left/right key derivations |
 
 
 ---
@@ -841,8 +858,8 @@ Numbered checklist ordered for **incremental UI testing** — each step should b
 - [x] **12.** Viewport — **Post-filters** — rules on target column names (§5.3.7).  
   *Test:* add a post-filter using target headers from step 7.
 
-- [x] **13.** Viewport — **Mapping grid** — source column / derived column / hard-coded value per row; cast, nullable (§5.3.8).  
-  *Test:* map columns for use case A; use derived output from step 11; add a constant row.
+- [x] **13.** Viewport — **Mapping grid** — source column / derived column / hard-coded value / advanced expression per row; cast, nullable (§5.3.8).  
+  *Test:* map columns for use case A; use derived output from step 11; add a constant row; advanced formula mode covered in step **62**.
 
 - [x] **14.** State guardrails — cascade scan on alias/file delete, `hasError` highlights, disable Export on blocking errors (§6).  
   *Test:* remove an uploaded source referenced in a join/mapping; see errors and disabled export.
@@ -905,8 +922,8 @@ Filter UX corrections (§5.3.3 / §5.3.7) — **Config UI only**; sample-compati
 - [x] **41.** **Filter expression token list** — expression rows show scoped tokens (pre-filter = that source’s `alias.column`; post-filter = bare target names); click-to-insert when practical (§5.3.3).
   *Test:* root expression shows `emp.*` only; post-filter expression shows target names only; no `alias__column` tokens in the list.
 
-- [x] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.7, §7).
-  *Test:* export a post-filter on `department_name` → JSON matches sample style (expression + bare name); no `dept.name` / `emp__id` in `post_filters`; file changes only under `config_ui/`.
+- [x] **42.** **Sample-compatible post-filter export (UI adapter)** — initial unqualified-target export work (§5.3.7, §7). **Superseded by step 58:** current contract is dual predicate/group **and** expression forms (do not flatten post-filters to one form).
+  *Test (historical):* export a post-filter on `department_name` with bare target names; no `dept.name` / `emp__id` in `post_filters`; file changes only under `config_ui/`.
 
 Join ON progressive UX (§5.3.5) — **Config UI only**; sample-compatible predicates/groups; no CASE-on-ON JSON:
 
@@ -927,7 +944,7 @@ Pre-join computed keys (§5.3.4, Option A) — **Config UI + §10.2 engine contr
 - [x] **47.** **Pre-join key builder (Visual + Advanced)** — Add/Edit modal reuses derivation builder patterns (`CASE_WHEN`, COALESCE-style recipes, Advanced expression); upstream scope only (root + prior joins); output name + token `alias.column` in scoped pool (§5.3.4, §5.3.6).
   *Test:* create `effective_venture_id` CASE for null/zero → 1; token list shows `c.effective_venture_id`; joined-table columns absent from picker.
 
-- [x] **48.** **Join ON references pre-join keys** — Match columns / Compound left operands include pre-join key outputs; ON summary shows computed key; cascade errors on missing or out-of-order refs (§5.3.4, §5.3.5).
+- [x] **48.** **Join ON references pre-join keys** — Match columns / Compound left operands include pre-join key outputs; ON summary shows computed key; cascade errors on missing refs (§5.3.4, §5.3.5). **Aligned to engine root-alias semantics in step 65** (all keys available on every join).
   *Test:* join `c.effective_venture_id == v.id`; broken ref blocks Save; summary readable on Joins list.
 
 - [x] **49.** **Export adapter + hydrator** — emit pre-join keys as `pre_join_derivations[]` separate from `joins[].conditions` and post-join `derivations[]`; round-trip for UI-supported subset (§5.3.4, §10.2 item 4). **Promoted to official contract in step 56 / parent 9.21.**
@@ -957,24 +974,62 @@ Resizable shell panels (§4.4) — Cursor-style drag dividers for Blueprints sid
 
 Engine Phase 9 alignment (§10.2) — parent **9.6–9.9** / **9.13** / **9.20–9.21** landed (`pre_join_derivations` official; Option A sample shipped):
 
-- [x] **56.** **Promote pre-join keys to official contract** — drop “provisional / omit for G0” language; export allowed when keys exist; G0 via engine schema passes; §5.3.4 + step **49** notes updated (§10.2 item 4 / parent **9.21**).
+- [x] **56.** **Promote pre-join keys to official contract** — `pre_join_derivations[]` is first-class (parent **9.21**); export when keys exist; G0 via engine schema passes; §5.3.4 + step **49** notes updated (§10.2 item 4).
   *Test:* export config with `pre_join_derivations` + simple ON → `validate` against parent schema succeeds; hydrator round-trips.
 
-- [ ] **57.** **Re-bind sample contract to expanded `sampleConfig.json`** — primary examples include nested join ON, nested pre/post filters, CASE/`LIKE` derivations, use cases C/D (§1, §10.1, engine **9.13**).
-  *Test:* Load/import kitchen-sink sample blueprints into UI without inventing fields; preview JSON matches sample shape.
+- [x] **57.** **Re-bind sample contract to expanded `sampleConfig.json`** — primary examples include nested join ON, nested pre/post filters, CASE/`LIKE` derivations, use cases C/D (§1, §10.1, engine **9.13**). Contract tests load all five blueprints and preserve the step-57-owned shape: metadata/order, targets, roots/sequential joins, nested ON and pre-filters, EXPRESSION/REGEXP/CASE derivations, `pre_join_derivations`, mappings, and source-split blueprints. Dual post-filter export completed in step **58**; native CASE fidelity completed in step **61**.
+  *Test:* Load/import all kitchen-sink blueprints without inventing fields; hydrate nested pre/post-filter and CASE nodes; preview/generate matches the step-57-owned sample shape; typed `IN` literals survive round-trip.
 
-- [ ] **58.** **Post-filter dual export** — allow predicate/group **and** expression forms on target columns per engine **9.4** / sample (supersede step **42** expression-only preference when samples show both) (§5.3.7, §10.2 item 1).
-  *Test:* export one nested group post-filter and one expression post-filter; both validate.
+- [x] **58.** **Post-filter dual export** — emit predicate/group **and** expression forms on target columns per engine **9.4** / sample (§5.3.7, §10.2 item 1). FE and BE adapters reuse the shared filter AST; keep both forms on round-trip (replaces the earlier single-form adapter from step **42**).
+  *Test:* export one nested group post-filter and one expression post-filter; both validate; kitchen-sink `post_filters` round-trip preserves dual form.
 
-- [ ] **59.** **Freeze filter expression dialect** — emit `alias.column` (pre) / bare target names (post) consistently with Phase 9 samples; no `alias__column` in downloaded JSON (§10.2 item 3).
-  *Test:* expression token insert + export matches expanded sample dialect.
+- [x] **59.** **Freeze filter expression dialect** — emit `alias.column` (pre) / bare target names (post) consistently with Phase 9 samples; no `alias__column` in downloaded JSON (§10.2 item 3). Shared FE/BE dialect guards fail export on physical refs or qualified post-filter refs; token pickers only offer sample-safe tokens.
+  *Test:* expression token insert + export matches expanded sample dialect; kitchen-sink filter trees contain no `__`; bad refs raise `ConfigBuildError`.
 
-- [ ] **60.** **Acceptance re-check vs kitchen-sink** — re-run acceptance **19–25** / **20** (compound ON) against expanded sample; confirm pre-join key stakeholder path (null/zero → default → Match columns) end-to-end in UI (§5.3.4, engine **9.20**).
-  *Test:* build stakeholder venture-style join in UI → export → parent `validate` + `run` succeeds.
+- [x] **60.** **Acceptance re-check vs kitchen-sink** — re-run acceptance **19–25** / **20** (compound ON) against expanded sample; confirm pre-join key stakeholder path (null/zero → default → Match columns) end-to-end in UI (§5.3.4, engine **9.20**). Covered by `backend/tests/test_acceptance_60.py` (TestClient + parent `validate`/`run`). Null/zero recipe emits native CASE (step **61**).
+  *Test:* build stakeholder venture-style join in UI → export → parent `validate` + `run` succeeds; kitchen-sink import preserves 5 BPs, nested ON, dual post-filters.
+
+- [x] **61.** **Native CASE derivation fidelity** — export and hydrate engine-native `transform_type: "CASE"` for both `pre_join_derivations[]` and `derivations[]`, preserving ordered `branches[]`, each `when` condition tree, `then`, `else`, and `comment`. Do not silently downgrade imported CASE definitions to empty or lossy `EXPRESSION` recipes (§5.3.4, §5.3.6).
+  *Test:* import the `effective_product_sku` pre-join CASE and `status_tier` post-join CASE from `samples/manual_advanced/config.json`; edit and re-export without changing their native CASE structure; parent `validate` + `run` succeeds. Covered by `backend/tests/test_case_fidelity.py` plus kitchen-sink round-trip.
+
+- [x] **62.** **Mapping EXPRESSION fidelity** — support engine `source_type: "EXPRESSION"` mappings as an explicit advanced mapping mode in addition to the guided Source column / Derived column / Hard-coded value choices. Hydration must distinguish quoted literal expressions from formula expressions and must never reinterpret a formula as a hard-coded constant (§5.3.8).
+  *Test:* round-trip both `'MANUAL_TEST'` and `ord.qty.where(ord.qty < 0)` mappings from `samples/manual_advanced/config.json`; preserve `source_type`, `source_value`, cast, nullability, and default value exactly. Covered by `backend/tests/test_mapping_expression_fidelity.py`.
+
+- [x] **63.** **Synchronize the Config UI contract docs** — §5.3.4 / §5.3.6–§5.3.8, §7 adapter table, and `codeSanityGuilinesForAI.md` describe dual post-filters, native CASE round-trip, mapping EXPRESSION handling, and polish **65–69** (join pre-join keys, expression whitespace, CASE preview, validation expand, DERIVED G0 refs). Active rules match steps **58**, **61**, **62**, and **65–69**.
+  *Test:* repo search under `config_ui/` finds no active rule requiring single-form post-filter export or treating official `pre_join_derivations[]` as non-contract; examples agree with **58** / **61** / **62** / **65–69**.
+
+- [x] **64.** **Lossless `manual_advanced` round-trip acceptance** — use `samples/manual_advanced/config.json` as the secondary feature-fidelity fixture after steps **58**, **59**, **61**, and **62**. Import → hydrate → preview/export must preserve all UI-supported semantics and remain runnable by the parent engine.
+  *Test:* import the sample, export without edits, compare normalized semantic structures for nested joins, pre-filters, pre-join CASE, derivations, dual post-filters, mappings, casts/defaults/nullability; then parent `validate` + `run` matches `samples/manual_advanced/expected/`. Covered by `backend/tests/test_acceptance_64.py`.
+
+UX / adapter polish after Phase 9 acceptance (§5.3.4–§5.3.5, §5.3.6, §5.3.8, §6):
+
+- [x] **65.** **Pre-join keys on every Join ON dropdown** — Match / Compound left (and compound ON) operand lists include **all** named pre-join keys for every join index, qualified as `{root_alias}.{name}`, listed **before** raw columns. Builder scope is root-only (engine evaluates `pre_join_derivations` before the join loop). Updates §5.3.4 join integration / step **48** (§5.3.4, §5.3.5, parent §2.3.5).
+  *Test:* create two pre-join keys then open join 1 Match columns → both `root.alias` keys appear at the top; second join still lists both; unit coverage in `joinOperands.test.ts`.
+
+- [x] **66.** **EXPRESSION whitespace normalize on export** — Advanced multi-line editors (pre-join keys / derivations) may contain newlines for readability; FE `adaptDerivation` and BE assembler collapse whitespace (`\n` / tabs / runs of spaces → single spaces) when emitting `transform_type: "EXPRESSION"`. Native structured CASE is unchanged (not a string with line breaks) (§5.3.4, §5.3.6, §7).
+  *Test:* export `CASE WHEN …\nTHEN …` advanced expression → single-line `expression` in JSON; covered by FE `derivations.test.ts` and BE `test_assembler_pre_join_keys.py`.
+
+- [x] **67.** **Native CASE preview is single-line** — `NativeCasePreview` / `formatNativeCaseText` display CASE as one space-separated line (no `\n` join). Clarifies that preview formatting is UI-only; engine export remains structured `branches` / `when` / `then` / `else` (step **61**) (§5.3.4, §5.3.6).
+  *Test:* open an imported native CASE pre-join key → preview reads `CASE WHEN … THEN … ELSE … END` on one line; `caseDerivations` unit test asserts no newline characters.
+
+- [x] **68.** **Compact validation banner + Show details** — blocking cascade banner stays height-capped and summarizes repeated mapping “invalid value source” rows; **Show details** / **Hide details** expands the full per-issue list (scrollable). Mapping step shows the same compact summary with an expand control; error rows stay highlighted (§6, §5.3.8).
+  *Test:* fill many incomplete mapping rows → banner shows one summary line + Show details; expand lists each `Mapping for …` message; collapse restores summary. Covered by `ValidationBanner.test.tsx`.
+
+- [x] **69.** **DERIVED mapping G0 reference contract** — Mapping **Derived column** must emit `source_type: "DERIVED"` with `source_value: "deriv.{name}"` where `{name}` matches `[a-zA-Z_][\w]*` (engine G0). Derivation modal blocks invalid output names (no spaces/hyphens); cascade messages call out invalid DERIVED refs; FE/BE adapters normalize bare identifiers to `deriv.{name}` and reject otherwise with a clear build error (§5.3.6, §5.3.8, §7).
+  *Test:* derivation named `full_name` → mapping picks `deriv.full_name` → G0 passes; name `full name` blocked in UI; bare `full_name` on a DERIVED row exports as `deriv.full_name`; covered by `mappings.test.ts` + assembler normalize helper.
+
+Engine Phase 10 — per-join left/right keys ([`../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md`](../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md)). **Start UI steps only after parent 10.2–10.4 land:**
+
+- [ ] **70.** **Remove global Pre-join keys step** — drop navigator step; migrate session `preJoinKeys` into join-scoped model; import hydrates top-level `pre_join_derivations` → first join `left_derivations` (parent **10.9** / CR §6).
+- [ ] **71.** **Join modal — Derive left / Derive right** — buttons + key lists; reuse derivation builder; left token pool = upstream aliases; right = join alias only; export `joins[].left_derivations` / `right_derivations` (parent **10.10–10.11**). Continuous return to Match columns: new key appears in ON dropdowns immediately.
+- [ ] **72.** **Cascade + recipes + acceptance** — null/zero recipe opens Derive left on active join; cascade validates scoped refs; round-trip kitchen-sink + `manual_advanced` after sample migration (parent **10.12**).
+- [ ] **73.** **Seamless Native CASE for complex scenarios** — Conditional keys/derivations **default to Native CASE** (not empty Advanced). Progressive WHEN branches (add/reorder/delete) with the same searchable predicate/group builder as filters; THEN/ELSE with column picker; live one-line + structured preview; recipes (null/zero, blank→default, starter multi-branch). Soft nudge to chain a second key when branch count is high. Errors in plain language — never “numexpr” / “Python keyword” (parent **10.13** / **10.16** / CR §6.1).
+- [ ] **74.** **SQL paste recovery (not a dead end)** — Detect `CASE WHEN` / `END` / ` AS name` in Advanced. Show short explanation + primary action **Switch to Native CASE** (clears invalid Advanced, opens CASE builder). Block assemble/export until resolved; optional best-effort parse of simple WHEN/THEN later — never silent corruption (parent **10.16**; pairs with G0 **10.14**).
+- [ ] **75.** **Complex CASE acceptance walkthrough** — Configure a multi-branch join key and a chained follow-on derivation entirely in UI; export validates and runs; no forced hand-edit of JSON (parent **10.17**).
 
 ### Acceptance (19–30)
 
-Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:
+Verified 2026-07-17 via `backend/tests/test_acceptance_60.py` (and earlier API script `acceptance_19_25_api.py` + static FE review):
 
 - [x] **19.** Use case **A** — 1 source, 1 target → valid downloadable JSON (after step **17**).
 - [x] **20.** Use case **B** — join with compound ON conditions (AND/OR groups), 1 target (after steps **10**, **13**, **17**).
@@ -985,6 +1040,6 @@ Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + sta
 - [x] **25.** G0 passes on exported JSON for all supported scenarios (after step **17**).
 - [x] **26.** FE has zero dependency on `csv_data_transformer` Python package.
 - [x] **27.** UI matches §3.4 — professional, restrained, not plain defaults (review from step **2** onward).
-- [x] **28.** User sees validation feedback without hunting for errors (after steps **14**, **17**).
+- [x] **28.** User sees validation feedback without hunting for errors (after steps **14**, **17**, **68**).
 - [x] **29.** Available column context visible during filter/join/derive/map steps (after steps **9–13**).
 - [x] **30.** Every dropdown is searchable (verify from step **3** onward).

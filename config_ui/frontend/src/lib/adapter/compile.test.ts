@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   castUiToEngine,
+  parseLiteralList,
   quoteConstantLiteral,
 } from "@/lib/adapter/cast";
 import { compileWorkspaceToEngineConfig } from "@/lib/adapter/compile";
@@ -46,6 +47,29 @@ describe("quoteConstantLiteral", () => {
   it("wraps bare constants in single quotes", () => {
     expect(quoteConstantLiteral("USA")).toBe("'USA'");
     expect(quoteConstantLiteral("'ALREADY'")).toBe("'ALREADY'");
+  });
+});
+
+describe("parseLiteralList", () => {
+  it("preserves typed literals and explicitly quoted strings", () => {
+    expect(
+      parseLiteralList(
+        `0, 10.5, true, null, "10", 'ACTIVE', "New York, NY", bare`,
+      ),
+    ).toEqual([
+      0,
+      10.5,
+      true,
+      null,
+      "10",
+      "ACTIVE",
+      "New York, NY",
+      "bare",
+    ]);
+  });
+
+  it("keeps non-JSON numeric-looking values as strings", () => {
+    expect(parseLiteralList("001, 1.2.3")).toEqual(["001", "1.2.3"]);
   });
 });
 
@@ -104,7 +128,7 @@ describe("compileWorkspaceToEngineConfig", () => {
     expect(keys.indexOf("mappings")).toBeLessThan(keys.indexOf("post_filters"));
 
     expect(blueprint.post_filters).toEqual([
-      { type: "expression", value: "employee_id.notna()" },
+      { left: "employee_id", operator: "IS_NOT_NULL" },
     ]);
 
     expect(blueprint).toMatchObject({
@@ -132,6 +156,51 @@ describe("compileWorkspaceToEngineConfig", () => {
     expect(mappings[1]).toMatchObject({
       source_type: "EXPRESSION",
       source_value: "'USA'",
+    });
+  });
+
+  it("exports EXPRESSION formulas as-is without quoting", () => {
+    const orders = mockSource("src-ord", "orders.csv", ["qty"]);
+    orders.alias = "ord";
+
+    const blueprints = reindexBlueprintSequence([createBlueprint("Expr")]);
+    blueprints[0].sources = withRootSourceFile(
+      blueprints[0].sources,
+      orders.id,
+      "ord",
+    );
+
+    const formula = createBlueprintMapping("future_expansion_field");
+    formula.sourceType = "EXPRESSION";
+    formula.sourceValue = "ord.qty.where(ord.qty < 0)";
+
+    const literal = createBlueprintMapping("data_source");
+    literal.sourceType = "CONSTANT";
+    literal.sourceValue = "MANUAL_TEST";
+    literal.isNullable = false;
+
+    blueprints[0].mappings = [formula, literal];
+
+    const config = compileWorkspaceToEngineConfig({
+      metadata: DEFAULT_SESSION_METADATA,
+      blueprints,
+      sourceFiles: [orders],
+    });
+
+    expect(config.blueprints[0]).toMatchObject({
+      mappings: [
+        {
+          target_column: "future_expansion_field",
+          source_type: "EXPRESSION",
+          source_value: "ord.qty.where(ord.qty < 0)",
+        },
+        {
+          target_column: "data_source",
+          source_type: "EXPRESSION",
+          source_value: "'MANUAL_TEST'",
+          is_nullable: false,
+        },
+      ],
     });
   });
 
@@ -205,8 +274,39 @@ describe("compileWorkspaceToEngineConfig", () => {
     key.outputName = "effective_venture_id";
     key.mode = "advanced";
     key.operation = "CASE_WHEN";
-    key.advancedExpression =
-      "CASE WHEN c.venture_id.isna() | (c.venture_id == 0) THEN 1 ELSE c.venture_id END";
+    key.advancedExpression = "";
+    key.nativeCase = {
+      elseValue: "c.venture_id",
+      branches: [
+        {
+          id: "b1",
+          then: 1,
+          when: {
+            id: "g1",
+            kind: "group",
+            logic: "OR",
+            conditions: [
+              {
+                id: "p1",
+                kind: "predicate",
+                left: "c.venture_id",
+                operator: "IS_NULL",
+                right: "",
+                rightType: "literal",
+              },
+              {
+                id: "p2",
+                kind: "predicate",
+                left: "c.venture_id",
+                operator: "==",
+                right: "0",
+                rightType: "literal",
+              },
+            ],
+          },
+        },
+      ],
+    };
     blueprints[0].preJoinKeys = [key];
 
     const join = createBlueprintJoin();
@@ -235,9 +335,28 @@ describe("compileWorkspaceToEngineConfig", () => {
     expect(blueprint.pre_join_derivations).toEqual([
       {
         variable_name: "effective_venture_id",
-        transform_type: "EXPRESSION",
-        expression:
-          "CASE WHEN c.venture_id.isna() | (c.venture_id == 0) THEN 1 ELSE c.venture_id END",
+        transform_type: "CASE",
+        branches: [
+          {
+            when: {
+              logic: "OR",
+              conditions: [
+                {
+                  left: "c.venture_id",
+                  operator: "IS_NULL",
+                },
+                {
+                  left: "c.venture_id",
+                  operator: "==",
+                  right: 0,
+                  right_type: "literal",
+                },
+              ],
+            },
+            then: 1,
+          },
+        ],
+        else: "c.venture_id",
       },
     ]);
     expect(blueprint.derivations).toEqual([]);

@@ -97,6 +97,58 @@ describe("scanWorkspace cascade", () => {
     ).toBe(true);
   });
 
+  it("allows joined-table columns on the left of compound join ON", () => {
+    const orders = mockSource("src-ord", "sales_orders.csv", [
+      "region_code",
+      "product_sku",
+    ]);
+    const regions = mockSource("src-reg", "regions.csv", [
+      "region_code",
+      "region_name",
+    ]);
+
+    const blueprints = reindexBlueprintSequence([createBlueprint("BP")]);
+    blueprints[0].sources = withRootSourceFile(
+      blueprints[0].sources,
+      orders.id,
+      "ord",
+    );
+    blueprints[0].sources.includedSourceFileIds = [orders.id, regions.id];
+
+    const join = createBlueprintJoin();
+    join.sourceFileId = regions.id;
+    join.alias = "reg";
+
+    const mergeKey = createFilterPredicate();
+    mergeKey.left = "ord.region_code";
+    mergeKey.operator = "==";
+    mergeKey.rightType = "column";
+    mergeKey.right = "reg.region_code";
+
+    const postMergeGuard = createFilterPredicate();
+    postMergeGuard.left = "reg.region_name";
+    postMergeGuard.operator = "IS_NOT_NULL";
+
+    join.conditions = [
+      mergeKey,
+      {
+        id: crypto.randomUUID(),
+        kind: "group",
+        logic: "OR",
+        conditions: [postMergeGuard],
+      },
+    ];
+    blueprints[0].joins = [join];
+
+    const report = scanWorkspace(blueprints, [orders, regions]);
+    expect(
+      report.issues.filter((issue) =>
+        issue.message.includes("Unknown left column"),
+      ),
+    ).toEqual([]);
+    expect(report.blockingCount).toBe(0);
+  });
+
   it("does not silently clear broken join/mapping state", () => {
     const employees = mockSource("src-emp", "employees.csv", ["id"]);
     const blueprints = reindexBlueprintSequence([createBlueprint("BP")]);

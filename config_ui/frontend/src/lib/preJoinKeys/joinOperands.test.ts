@@ -27,7 +27,7 @@ function mockSource(
 }
 
 describe("joinOperands pre-join keys", () => {
-  it("includes pre-join keys in left operands for the matching join", () => {
+  it("includes pre-join keys first in left operands for every join", () => {
     const customers = mockSource(
       "src-c",
       "customers.csv",
@@ -35,6 +35,7 @@ describe("joinOperands pre-join keys", () => {
       "c",
     );
     const ventures = mockSource("src-v", "ventures.csv", ["id"], "v");
+    const regions = mockSource("src-r", "regions.csv", ["id"], "r");
 
     const blueprint = createBlueprint("Test");
     blueprint.sources.rootSourceFileId = customers.id;
@@ -48,25 +49,49 @@ describe("joinOperands pre-join keys", () => {
         conditions: [],
         preFilters: [],
       },
+      {
+        id: "join-2",
+        joinType: "LEFT",
+        sourceFileId: regions.id,
+        alias: "r",
+        conditions: [],
+        preFilters: [],
+      },
     ];
 
-    const key = createBlueprintPreJoinKey();
-    key.outputName = "effective_venture_id";
-    blueprint.preJoinKeys = [key];
+    const first = createBlueprintPreJoinKey();
+    first.outputName = "effective_venture_id";
+    const second = createBlueprintPreJoinKey();
+    second.outputName = "effective_region_id";
+    blueprint.preJoinKeys = [first, second];
 
-    const left = joinLeftOperandOptions(blueprint, [customers, ventures], 0);
-    const values = left.map((option) => option.value);
+    const leftJoin0 = joinLeftOperandOptions(blueprint, [customers, ventures, regions], 0);
+    expect(leftJoin0[0]?.value).toBe("c.effective_venture_id");
+    expect(leftJoin0[1]?.value).toBe("c.effective_region_id");
+    expect(leftJoin0.map((option) => option.value)).toContain("c.venture_id");
+    expect(leftJoin0.map((option) => option.value)).not.toContain("v.id");
 
-    expect(values).toContain("c.venture_id");
-    expect(values).toContain("c.effective_venture_id");
-    expect(values).not.toContain("v.id");
+    // Second join still sees both keys (engine runs all pre-join keys before joins).
+    const leftJoin1 = joinLeftOperandOptions(
+      blueprint,
+      [customers, ventures, regions],
+      1,
+    );
+    expect(leftJoin1.map((option) => option.value)).toEqual(
+      expect.arrayContaining([
+        "c.effective_venture_id",
+        "c.effective_region_id",
+        "c.venture_id",
+        "v.id",
+      ]),
+    );
 
     expect(
       preJoinKeyOptionsForJoin(blueprint, 0).map((option) => option.value),
-    ).toEqual(["c.effective_venture_id"]);
+    ).toEqual(["c.effective_venture_id", "c.effective_region_id"]);
   });
 
-  it("flags out-of-order pre-join key refs for an earlier join", () => {
+  it("does not flag defined pre-join keys as unavailable on later joins", () => {
     const customers = mockSource("src-c", "customers.csv", ["id"], "c");
     const dept = mockSource("src-d", "dept.csv", ["id"], "d");
     const region = mockSource("src-r", "region.csv", ["id"], "r");
@@ -96,23 +121,19 @@ describe("joinOperands pre-join keys", () => {
     const early = createBlueprintPreJoinKey();
     early.outputName = "root_key";
     const late = createBlueprintPreJoinKey();
-    late.outputName = "after_first_join_key";
+    late.outputName = "second_key";
     blueprint.preJoinKeys = [early, late];
 
-    // late key is index 1 → before join 1 → not available for join 0
     const predicate = createFilterPredicate();
-    predicate.left = "d.after_first_join_key";
-    predicate.right = "r.id";
+    predicate.left = "c.second_key";
+    predicate.right = "d.id";
     predicate.rightType = "column";
 
-    // Wait - late key alias for beforeJoinIndex=1 is join[0].alias = "d"
-    // So ref is d.after_first_join_key
-    expect(
-      findUnavailablePreJoinKeyRefs(blueprint, 0, [predicate]),
-    ).toEqual(["d.after_first_join_key"]);
-
-    expect(
-      findUnavailablePreJoinKeyRefs(blueprint, 1, [predicate]),
-    ).toEqual([]);
+    expect(findUnavailablePreJoinKeyRefs(blueprint, 0, [predicate])).toEqual(
+      [],
+    );
+    expect(findUnavailablePreJoinKeyRefs(blueprint, 1, [predicate])).toEqual(
+      [],
+    );
   });
 });

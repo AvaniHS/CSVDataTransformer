@@ -67,11 +67,32 @@ describe("mappingHasError", () => {
     expect(mappingHasError(mapping, columns, derivations)).toBe(false);
   });
 
-  it("flags blank CONSTANT value", () => {
-    const mapping = createBlueprintMapping("country");
-    mapping.sourceType = "CONSTANT";
+  it("accepts bare derivation name and treats it as deriv.name", () => {
+    const mapping = createBlueprintMapping("name");
+    mapping.sourceType = "DERIVED";
+    mapping.sourceValue = "full_name";
+    expect(mappingHasError(mapping, columns, derivations)).toBe(false);
+  });
+
+  it("flags DERIVED refs with spaces (invalid G0 identifier)", () => {
+    const mapping = createBlueprintMapping("name");
+    mapping.sourceType = "DERIVED";
+    mapping.sourceValue = "deriv.full name";
+    expect(mappingHasError(mapping, columns, derivations)).toBe(true);
+  });
+
+  it("flags blank EXPRESSION value", () => {
+    const mapping = createBlueprintMapping("flag");
+    mapping.sourceType = "EXPRESSION";
     mapping.sourceValue = "";
     expect(mappingHasError(mapping, columns, derivations)).toBe(true);
+  });
+
+  it("accepts non-blank EXPRESSION formula without pool membership", () => {
+    const mapping = createBlueprintMapping("flag");
+    mapping.sourceType = "EXPRESSION";
+    mapping.sourceValue = "ord.qty.where(ord.qty < 0)";
+    expect(mappingHasError(mapping, columns, derivations)).toBe(false);
   });
 });
 

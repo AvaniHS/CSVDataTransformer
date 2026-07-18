@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from typing import Any
 
+from backend.domain.mapping_expressions import is_quoted_string_literal
 from backend.exceptions import ConfigBuildError
 
 _QUALIFIED = re.compile(r"([a-zA-Z_][\w]*)\.([a-zA-Z_][\w]*)")
@@ -180,6 +182,11 @@ def _hydrate_blueprint(
         )
         for arg in derivation.get("args") or []:
             _note_qualified(str(arg), alias_to_file, source_registry)
+        _walk_native_case(
+            derivation.get("nativeCase"),
+            alias_to_file,
+            source_registry,
+        )
 
     pre_join_keys = [
         _hydrate_pre_join_key(item)
@@ -193,6 +200,11 @@ def _hydrate_blueprint(
         )
         for arg in key.get("args") or []:
             _note_qualified(str(arg), alias_to_file, source_registry)
+        _walk_native_case(
+            key.get("nativeCase"),
+            alias_to_file,
+            source_registry,
+        )
 
     target_columns = []
     seen_cols: set[str] = set()
@@ -260,6 +272,26 @@ def _walk_filter_texts(
         _note_qualified(str(node.get("value") or ""), alias_to_file, source_registry)
 
 
+def _walk_native_case(
+    native_case: dict[str, Any] | None,
+    alias_to_file: dict[str, str],
+    source_registry: dict[str, dict[str, Any]],
+) -> None:
+    if not native_case:
+        return
+    for branch in native_case.get("branches") or []:
+        when = branch.get("when")
+        if isinstance(when, dict):
+            _walk_filter_texts(when, alias_to_file, source_registry)
+        then = branch.get("then")
+        if isinstance(then, str):
+            _note_qualified(then, alias_to_file, source_registry)
+    else_value = native_case.get("elseValue")
+    if isinstance(else_value, str):
+        _note_qualified(else_value, alias_to_file, source_registry)
+
+
+
 def _hydrate_filters(nodes: list[Any]) -> list[dict[str, Any]]:
     return [_hydrate_filter_node(node) for node in nodes if isinstance(node, dict)]
 
@@ -281,7 +313,7 @@ def _hydrate_filter_node(node: dict[str, Any]) -> dict[str, Any]:
 
     right = node.get("right", "")
     if isinstance(right, list):
-        right = ", ".join(str(part) for part in right)
+        right = ", ".join(_format_editable_literal(part) for part in right)
     else:
         right = "" if right is None else str(right)
 
@@ -295,6 +327,16 @@ def _hydrate_filter_node(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _format_editable_literal(value: Any) -> str:
+    """
+    Serialize an imported list item for the filter editor without losing type.
+
+    JSON notation keeps numeric/boolean/null literals distinct from strings,
+    which are quoted and decoded by the FE/BE export adapters.
+    """
+    return json.dumps(value, ensure_ascii=False)
+
+
 def _hydrate_mapping(mapping: dict[str, Any]) -> dict[str, Any]:
     engine_type = str(mapping.get("source_type") or "DIRECT")
     source_value = str(mapping.get("source_value") or "")
@@ -302,8 +344,13 @@ def _hydrate_mapping(mapping: dict[str, Any]) -> dict[str, Any]:
     if engine_type == "DERIVED":
         ui_type = "DERIVED"
     elif engine_type == "EXPRESSION":
-        ui_type = "CONSTANT"
-        source_value = _unquote_constant(source_value)
+        if is_quoted_string_literal(source_value):
+            # Guided hard-coded value — unquote for CONSTANT UX.
+            ui_type = "CONSTANT"
+            source_value = _unquote_constant(source_value)
+        else:
+            # Formula EXPRESSION — preserve exact engine source_value (step 62).
+            ui_type = "EXPRESSION"
     else:
         ui_type = "DIRECT"
 
@@ -331,6 +378,7 @@ def _hydrate_pre_join_key(item: dict[str, Any]) -> dict[str, Any]:
         "replacement": hydrated["replacement"],
         "advancedExpression": hydrated["advancedExpression"],
         "comment": hydrated["comment"],
+        "nativeCase": hydrated["nativeCase"],
     }
 
 
@@ -350,6 +398,21 @@ def _hydrate_derivation(derivation: dict[str, Any]) -> dict[str, Any]:
             "replacement": str(derivation.get("replacement") or ""),
             "advancedExpression": "",
             "comment": comment,
+            "nativeCase": None,
+        }
+
+    if transform == "CASE":
+        return {
+            "id": str(uuid.uuid4()),
+            "variableName": variable,
+            "mode": "advanced",
+            "operation": "CASE_WHEN",
+            "args": [],
+            "pattern": "",
+            "replacement": "",
+            "advancedExpression": "",
+            "comment": comment,
+            "nativeCase": _hydrate_native_case(derivation),
         }
 
     return {
@@ -362,6 +425,39 @@ def _hydrate_derivation(derivation: dict[str, Any]) -> dict[str, Any]:
         "replacement": "",
         "advancedExpression": str(derivation.get("expression") or ""),
         "comment": comment,
+        "nativeCase": None,
+    }
+
+
+def _hydrate_native_case(derivation: dict[str, Any]) -> dict[str, Any] | None:
+    branches_in = list(derivation.get("branches") or [])
+    if not branches_in:
+        return None
+
+    branches: list[dict[str, Any]] = []
+    for branch in branches_in:
+        if not isinstance(branch, dict):
+            continue
+        when = branch.get("when")
+        if not isinstance(when, dict):
+            continue
+        hydrated_when = _hydrate_filter_node(when)
+        if hydrated_when.get("kind") == "expression":
+            continue
+        branches.append(
+            {
+                "id": str(uuid.uuid4()),
+                "when": hydrated_when,
+                "then": branch.get("then"),
+            }
+        )
+
+    if not branches:
+        return None
+
+    return {
+        "branches": branches,
+        "elseValue": derivation.get("else"),
     }
 
 

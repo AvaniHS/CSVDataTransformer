@@ -1,5 +1,9 @@
 /** Pre-join computed key models — adapter maps to engine `pre_join_derivations[]` (§5.3.4). */
 
+import {
+  cloneNativeCase,
+  type NativeCaseSpec,
+} from "@/types/caseDerivations";
 import type {
   DerivationMode,
   VisualOperation,
@@ -20,6 +24,8 @@ export type BlueprintPreJoinKey = {
   replacement: string;
   advancedExpression: string;
   comment: string;
+  /** Engine-native CASE payload (step 61). */
+  nativeCase: NativeCaseSpec | null;
 };
 
 export function createBlueprintPreJoinKey(): BlueprintPreJoinKey {
@@ -33,6 +39,7 @@ export function createBlueprintPreJoinKey(): BlueprintPreJoinKey {
     replacement: "",
     advancedExpression: "",
     comment: "",
+    nativeCase: null,
   };
 }
 
@@ -43,6 +50,7 @@ export function clonePreJoinKeys(
     ...key,
     id: crypto.randomUUID(),
     args: [...key.args],
+    nativeCase: cloneNativeCase(key.nativeCase),
   }));
 }
 
@@ -72,5 +80,6 @@ export function preJoinKeyAsDerivationDraft(
     replacement: key.replacement,
     advancedExpression: key.advancedExpression,
     comment: key.comment,
+    nativeCase: cloneNativeCase(key.nativeCase),
   };
 }

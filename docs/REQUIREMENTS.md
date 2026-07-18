@@ -4,10 +4,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 1.7 |
-| Last updated | 2026-07-16 |
-| Source inputs | `rawRequirements.txt`, `sampleConfig.json`, Config UI §10.2 |
-| Status | **Phase 9 complete** (comprehensive sample + pre-join keys) |
+| Version | 1.8 |
+| Last updated | 2026-07-18 |
+| Source inputs | `rawRequirements.txt`, `sampleConfig.json`, Config UI §10.2, Phase 10 join-side keys CR |
+| Status | **Phase 9 complete** — **Phase 10** (per-join left/right key derivations) contract locked; see [`PHASE_10_JOIN_SIDE_DERIVATIONS.md`](PHASE_10_JOIN_SIDE_DERIVATIONS.md) |
 
 ---
 
@@ -1546,6 +1546,48 @@ Keep existing direct blueprints; add blueprints that together cover:
 - [x] **9.20** Stakeholder CASE-like join (null/zero → default key) runs via `pre_join_derivations` + simple ON — no CASE-on-ON JSON.
 - [x] **9.21** Config UI provisional export field name confirmed as official (`pre_join_derivations`); parent §10.2 items 1–5 in [`config_ui/REQUIREMENTS.md`](../config_ui/REQUIREMENTS.md) marked resolved or superseded by this phase.
 - [x] **9.22** SOLID / fail-first review: no silent filter drops without logs; no schema drift between sample, schema, and G0.
+
+### Phase 10 — Per-join left/right key derivations
+
+**Contract locked 2026-07-18.** Full change request (JSON shape, pipeline, UI, migration, checklist **10.1–10.17**):
+
+→ [`docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md`](PHASE_10_JOIN_SIDE_DERIVATIONS.md)
+
+| Decision | Choice |
+|---|---|
+| Key prep location | On each `sources.joins[]` entry: `left_derivations` + `right_derivations` |
+| Blueprint `pre_join_derivations` | Deprecated (compat read; migrate to `joins[0].left_derivations`; UI stops emitting) |
+| Left output bind | Always `{root_alias}.{variable_name}` |
+| Right output bind | `{join.alias}.{variable_name}` |
+| Join ON | Still predicates/groups only — no CASE/expression on ON |
+| Complex CASE | Structured `transform_type: "CASE"`; UI **Native CASE** default — seamless multi-branch, not SQL paste |
+| Config UI | Remove global Pre-join keys step; Derive left/right in Join modal; §6.1 UX bar (no dead-ends) |
+
+**Target pipeline:**
+
+```
+pre_filters → [deprecated top-level pre_join_derivations]
+  → for each join: left_derivations → read → join pre_filters → right_derivations → merge
+  → derivations → mappings → post_filters → write
+```
+
+#### 10.A — Tracking (details in CR doc)
+
+- [ ] **10.1** Spec §2.3 / §4 sync to Phase 10 CR.
+- [ ] **10.2** Schema + models: `left_derivations` / `right_derivations` on join.
+- [ ] **10.3** G0 scope + deprecation rules.
+- [ ] **10.4** Runtime per-join apply order.
+- [ ] **10.5** Engine unit tests (left / right / after prior join).
+- [ ] **10.6** Migrate + **enrich** `sampleConfig.json` (right-side and/or second-join left keys).
+- [ ] **10.7** Migrate + **enrich** `samples/manual_advanced` (right_derivations + second-join left using prior alias).
+- [ ] **10.8** Update **golden** expected outputs (`data/expected/`, e2e expected, sample expected as needed).
+- [ ] **10.8b** E2E suite + parent `validate` / `run` green on both samples.
+- [ ] **10.9–10.12** Config UI (model, Join modal, adapter, cascade) — see CR §8 and [`config_ui/REQUIREMENTS.md`](../config_ui/REQUIREMENTS.md).
+- [ ] **10.13** Spec authoring guide: SQL CASE → structured `branches` / `else`; chain derivations when needed.
+- [ ] **10.14** G0 reject SQL-looking CASE strings inside `EXPRESSION` (point authors to `transform_type: "CASE"`).
+- [ ] **10.15** Sample multi-branch CASE (beyond null/zero) + goldens.
+- [ ] **10.16** Config UI seamless CASE UX (Native CASE default, recipes, paste recovery) — CR §6.1 / UI **73–75**.
+- [ ] **10.17** UI acceptance: multi-branch + chained CASE without dead-ends; export validates and runs.
 
 ---
 

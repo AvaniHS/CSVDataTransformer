@@ -156,7 +156,7 @@ export function GlobalHeader() {
           ) : null}
           {g0Issues.length > 0 || exportError || importError ? (
             <span
-              className="max-w-xs truncate rounded-md bg-[var(--color-error-bg)] px-2 py-1 text-xs font-medium text-[var(--color-error)]"
+              className="max-w-md truncate rounded-md bg-[var(--color-error-bg)] px-2 py-1 text-xs font-medium text-[var(--color-error)]"
               title={
                 [
                   importError,
@@ -171,7 +171,7 @@ export function GlobalHeader() {
               }
             >
               {importError
-                ? "Import failed"
+                ? `Import failed: ${importError}`
                 : g0Issues.length > 0
                   ? `G0: ${g0Issues.length} issue${g0Issues.length === 1 ? "" : "s"}`
                   : exportError}

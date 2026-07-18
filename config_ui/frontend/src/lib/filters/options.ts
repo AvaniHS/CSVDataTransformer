@@ -1,3 +1,4 @@
+import { dialectSafeTokenValues } from "@/lib/adapter/filterDialect";
 import type { ComboboxOption } from "@/lib/combobox";
 import type { ColumnSchema } from "@/types/files";
 
@@ -5,28 +6,31 @@ export function qualifiedColumnOptions(
   alias: string,
   columns: ColumnSchema[],
 ): ComboboxOption[] {
-  return columns.map((column) => {
-    const qualified = `${alias}.${column.name}`;
-    return {
+  const safeAlias = alias.trim();
+  const options: ComboboxOption[] = [];
+  for (const column of columns) {
+    const qualified = `${safeAlias}.${column.name.trim()}`;
+    if (dialectSafeTokenValues([qualified], "pre").length === 0) {
+      continue;
+    }
+    options.push({
       value: qualified,
       label: qualified,
-      keywords: `${alias} ${column.name} ${column.inferredType}`,
-    };
-  });
+      keywords: `${safeAlias} ${column.name} ${column.inferredType}`,
+    });
+  }
+  return options;
 }
 
-/** Post-filters use unqualified target column names (§5.3.6). */
+/** Post-filters use unqualified target column names (step 59 dialect). */
 export function targetColumnOptions(
   columnNames: ReadonlyArray<string>,
 ): ComboboxOption[] {
-  return columnNames
-    .map((name) => name.trim())
-    .filter((name) => name.length > 0)
-    .map((name) => ({
-      value: name,
-      label: name,
-      keywords: name,
-    }));
+  return dialectSafeTokenValues(columnNames, "post").map((name) => ({
+    value: name,
+    label: name,
+    keywords: name,
+  }));
 }
 
 export const RIGHT_TYPE_OPTIONS: ComboboxOption[] = [

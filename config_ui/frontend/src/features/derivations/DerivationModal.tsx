@@ -15,9 +15,15 @@ import {
 import { insertTokenAtCaret } from "@/lib/filters/insertToken";
 import type { Blueprint } from "@/lib/blueprints";
 import type { UploadedSourceFile } from "@/types/files";
+import { NativeCasePreview } from "@/components/NativeCasePreview";
+import {
+  cloneNativeCase,
+  hasNativeCase,
+} from "@/types/caseDerivations";
 import {
   createBlueprintDerivation,
   getVisualOperationDef,
+  isValidDerivationVariableName,
   VISUAL_OPERATIONS,
   type BlueprintDerivation,
   type DerivationMode,
@@ -51,7 +57,11 @@ export function DerivationModal({
     if (open) {
       setDraft(
         derivation
-          ? { ...derivation, args: [...derivation.args] }
+          ? {
+              ...derivation,
+              args: [...derivation.args],
+              nativeCase: cloneNativeCase(derivation.nativeCase),
+            }
           : createBlueprintDerivation(),
       );
     }
@@ -92,11 +102,16 @@ export function DerivationModal({
     );
   }, [derivations, draft.id, draft.variableName]);
 
+  const invalidName =
+    draft.variableName.trim().length > 0 &&
+    !isValidDerivationVariableName(draft.variableName);
+
   const canSave =
     draft.variableName.trim().length > 0 &&
     !duplicateName &&
+    !invalidName &&
     (draft.mode === "advanced"
-      ? draft.advancedExpression.trim().length > 0
+      ? draft.advancedExpression.trim().length > 0 || hasNativeCase(draft)
       : draft.operation === "REGEXP_REPLACE"
         ? Boolean(
             draft.args[0]?.trim() &&
@@ -192,7 +207,13 @@ export function DerivationModal({
               <code className="font-mono">
                 deriv.{draft.variableName.trim() || "name"}
               </code>
+              {" "}(letters, numbers, underscore — no spaces)
             </span>
+            {invalidName ? (
+              <span className="text-[var(--color-error)]">
+                Invalid name — G0 requires deriv.name with no spaces or hyphens.
+              </span>
+            ) : null}
             {duplicateName ? (
               <span className="text-[var(--color-error)]">
                 Variable name must be unique within this blueprint.
@@ -246,9 +267,18 @@ export function DerivationModal({
               </label>
 
               {draft.operation === "CASE_WHEN" ? (
-                <p className="rounded-md border border-[var(--color-warning)]/40 bg-[var(--color-warning-bg)] px-3 py-2 text-xs text-[var(--color-warning)]">
-                  CASE_WHEN is configured in Advanced Query mode.
-                </p>
+                <div className="space-y-2">
+                  {hasNativeCase(draft) && draft.nativeCase ? (
+                    <NativeCasePreview
+                      spec={draft.nativeCase}
+                      hint="Switch to Advanced Query to replace this CASE with a free-form expression."
+                    />
+                  ) : (
+                    <p className="rounded-md border border-[var(--color-warning)]/40 bg-[var(--color-warning-bg)] px-3 py-2 text-xs text-[var(--color-warning)]">
+                      CASE_WHEN is configured in Advanced Query mode.
+                    </p>
+                  )}
+                </div>
               ) : null}
 
               {operationDef.argLabels.map((label, index) => (
@@ -311,27 +341,41 @@ export function DerivationModal({
               ) : null}
             </div>
           ) : (
-            <label className="grid gap-1 text-xs">
-              <span className="font-medium text-[var(--color-text-muted)]">
-                Expression
-              </span>
-              <Textarea
-                ref={expressionRef}
-                value={draft.advancedExpression}
-                onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    advancedExpression: event.target.value,
-                  }))
-                }
-                placeholder="emp.qty * emp.unit_price"
-                className="font-mono"
-                aria-label="Advanced derivation expression"
-              />
-              <span className="text-[var(--color-text-subtle)]">
-                Pandas-style expression using qualified columns and deriv tokens.
-              </span>
-            </label>
+            <div className="space-y-3">
+              {hasNativeCase(draft) && draft.nativeCase ? (
+                <NativeCasePreview spec={draft.nativeCase} />
+              ) : null}
+              <label className="grid gap-1 text-xs">
+                <span className="font-medium text-[var(--color-text-muted)]">
+                  {hasNativeCase(draft)
+                    ? "Replace with expression (optional)"
+                    : "Expression"}
+                </span>
+                <Textarea
+                  ref={expressionRef}
+                  value={draft.advancedExpression}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      advancedExpression: event.target.value,
+                      nativeCase: event.target.value.trim()
+                        ? null
+                        : current.nativeCase,
+                    }))
+                  }
+                  placeholder={
+                    hasNativeCase(draft)
+                      ? "Leave empty to keep native CASE…"
+                      : "emp.qty * emp.unit_price"
+                  }
+                  className="font-mono"
+                  aria-label="Advanced derivation expression"
+                />
+                <span className="text-[var(--color-text-subtle)]">
+                  Pandas-style expression using qualified columns and deriv tokens.
+                </span>
+              </label>
+            </div>
           )}
 
           <div className="flex justify-end gap-2 border-t border-[var(--color-border-subtle)] pt-4">

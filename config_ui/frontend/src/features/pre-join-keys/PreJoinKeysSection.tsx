@@ -7,14 +7,13 @@ import { PreJoinKeyModal } from "@/features/pre-join-keys/PreJoinKeyModal";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   preJoinKeyPlacementLabel,
-  upstreamAliasBeforeJoin,
+  rootAliasForPreJoinKeys,
 } from "@/lib/preJoinKeys/labels";
 import type { PreJoinKeyRecipeId } from "@/lib/preJoinKeys/recipes";
 import { scopeTokensForPreJoinKey } from "@/lib/preJoinKeys/scope";
 import { preJoinKeyOperationSummary } from "@/lib/preJoinKeys/visual";
 import { cn } from "@/lib/utils";
 import {
-  beforeJoinIndexForKeyIndex,
   toPreJoinKeyQualifiedRef,
   type BlueprintPreJoinKey,
 } from "@/types/preJoinKeys";
@@ -129,10 +128,7 @@ export function PreJoinKeysSection({
                   activeBlueprint,
                   index,
                 );
-                const upstreamAlias = upstreamAliasBeforeJoin(
-                  activeBlueprint,
-                  beforeJoinIndexForKeyIndex(index),
-                );
+                const upstreamAlias = rootAliasForPreJoinKeys(activeBlueprint);
                 const qualifiedRef = key.outputName.trim()
                   ? toPreJoinKeyQualifiedRef(
                       upstreamAlias,
@@ -147,7 +143,11 @@ export function PreJoinKeysSection({
                       "flex flex-wrap items-center gap-3 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-4 py-3",
                     )}
                   >
-                    <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 rounded-sm text-left hover:bg-[var(--color-surface-muted)]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
+                      onClick={() => openEditModal(key, index)}
+                    >
                       <p className="text-sm font-medium text-[var(--color-text)]">
                         {index + 1}.{" "}
                         {qualifiedRef ?? "(unnamed)"}
@@ -157,7 +157,7 @@ export function PreJoinKeysSection({
                         {key.mode === "visual" ? "Visual" : "Advanced"} ·{" "}
                         {preJoinKeyOperationSummary(key)}
                       </p>
-                    </div>
+                    </button>
                     <div className="flex gap-1">
                       <Button
                         type="button"

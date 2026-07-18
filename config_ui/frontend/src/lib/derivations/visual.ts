@@ -1,5 +1,6 @@
 import type { BlueprintDerivation, VisualOperation } from "@/types/derivations";
 import { getVisualOperationDef } from "@/types/derivations";
+import { summarizeNativeCase } from "@/types/caseDerivations";
 
 function isQualifiedColumn(value: string): boolean {
   return /^[a-zA-Z_][\w]*\.[a-zA-Z_][\w]*$/.test(value.trim());
@@ -62,6 +63,10 @@ export function visualToAdvancedExpression(
 }
 
 export function operationSummary(derivation: BlueprintDerivation): string {
+  if (derivation.nativeCase?.branches.length) {
+    return summarizeNativeCase(derivation.nativeCase);
+  }
+
   if (derivation.mode === "advanced") {
     const preview = derivation.advancedExpression.trim();
     return preview.length > 60 ? `${preview.slice(0, 60)}…` : preview || "Advanced expression";
@@ -88,5 +93,6 @@ export function setOperation(
     pattern: def.usesPatternFields ? derivation.pattern : "",
     replacement: def.usesPatternFields ? derivation.replacement : "",
     mode: def.advancedOnly ? "advanced" : derivation.mode,
+    nativeCase: null,
   };
 }

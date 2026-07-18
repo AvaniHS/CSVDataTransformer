@@ -10,7 +10,7 @@ describe("preJoinKey labels", () => {
     expect(preJoinKeyPlacementLabel(blueprint, 0)).toContain("before any join");
   });
 
-  it("describes placement before a configured join", () => {
+  it("always places keys on root before joins (engine contract)", () => {
     const blueprint = createBlueprint("Test");
     blueprint.sources.rootAlias = "c";
     blueprint.joins = [
@@ -31,6 +31,8 @@ describe("preJoinKey labels", () => {
         preFilters: [],
       },
     ];
-    expect(preJoinKeyPlacementLabel(blueprint, 1)).toContain("Before join 2");
+    expect(preJoinKeyPlacementLabel(blueprint, 1)).toBe(
+      "On c (before joins)",
+    );
   });
 });

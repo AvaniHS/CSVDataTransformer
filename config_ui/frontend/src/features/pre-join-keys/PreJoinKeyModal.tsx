@@ -18,7 +18,7 @@ import {
   preJoinKeyVisualToAdvanced,
   setPreJoinKeyOperation,
 } from "@/lib/preJoinKeys/visual";
-import { upstreamAliasBeforeJoin } from "@/lib/preJoinKeys/labels";
+import { rootAliasForPreJoinKeys } from "@/lib/preJoinKeys/labels";
 import type { Blueprint } from "@/lib/blueprints";
 import type { UploadedSourceFile } from "@/types/files";
 import {
@@ -27,11 +27,15 @@ import {
   type DerivationMode,
 } from "@/types/derivations";
 import {
-  beforeJoinIndexForKeyIndex,
   createBlueprintPreJoinKey,
   toPreJoinKeyQualifiedRef,
   type BlueprintPreJoinKey,
 } from "@/types/preJoinKeys";
+import { NativeCasePreview } from "@/components/NativeCasePreview";
+import {
+  cloneNativeCase,
+  hasNativeCase,
+} from "@/types/caseDerivations";
 
 type PreJoinKeyModalProps = {
   open: boolean;
@@ -83,7 +87,11 @@ export function PreJoinKeyModal({
     }
 
     if (editingKey) {
-      setDraft({ ...editingKey, args: [...editingKey.args] });
+      setDraft({
+        ...editingKey,
+        args: [...editingKey.args],
+        nativeCase: cloneNativeCase(editingKey.nativeCase),
+      });
       return;
     }
 
@@ -101,12 +109,8 @@ export function PreJoinKeyModal({
   }, [editingKey, initialRecipeId, open, preferredColumn]);
 
   const upstreamAlias = useMemo(
-    () =>
-      upstreamAliasBeforeJoin(
-        blueprint,
-        beforeJoinIndexForKeyIndex(keyIndex),
-      ),
-    [blueprint, keyIndex],
+    () => rootAliasForPreJoinKeys(blueprint),
+    [blueprint],
   );
 
   const operationOptions = useMemo<ComboboxOption[]>(
@@ -137,7 +141,7 @@ export function PreJoinKeyModal({
     draft.outputName.trim().length > 0 &&
     !duplicateName &&
     (draft.mode === "advanced"
-      ? draft.advancedExpression.trim().length > 0
+      ? draft.advancedExpression.trim().length > 0 || hasNativeCase(draft)
       : draft.operation === "REGEXP_REPLACE"
         ? Boolean(
             draft.args[0]?.trim() &&
@@ -318,10 +322,19 @@ export function PreJoinKeyModal({
               </label>
 
               {draft.operation === "CASE_WHEN" ? (
-                <p className="rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
-                  CASE_WHEN is configured in Advanced Query mode. Use a recipe
-                  for null/zero → default starters.
-                </p>
+                <div className="space-y-2">
+                  {hasNativeCase(draft) && draft.nativeCase ? (
+                    <NativeCasePreview
+                      spec={draft.nativeCase}
+                      hint="Switch to Advanced Query to replace this CASE with a free-form expression."
+                    />
+                  ) : (
+                    <p className="rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+                      CASE_WHEN is configured in Advanced Query mode. Use a
+                      recipe for null/zero → default starters.
+                    </p>
+                  )}
+                </div>
               ) : null}
 
               {operationDef.argLabels.map((label, index) => (
@@ -387,28 +400,42 @@ export function PreJoinKeyModal({
               ) : null}
             </div>
           ) : (
-            <label className="grid gap-1 text-xs">
-              <span className="font-medium text-[var(--color-text-muted)]">
-                Expression
-              </span>
-              <Textarea
-                ref={expressionRef}
-                value={draft.advancedExpression}
-                onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    advancedExpression: event.target.value,
-                  }))
-                }
-                placeholder={nullZeroPlaceholder(preferredColumn)}
-                className="min-h-28 font-mono"
-                aria-label="Advanced pre-join key expression"
-              />
-              <span className="text-[var(--color-text-subtle)]">
-                Upstream columns only — joined-table columns are not in scope
-                until after the merge.
-              </span>
-            </label>
+            <div className="space-y-3">
+              {hasNativeCase(draft) && draft.nativeCase ? (
+                <NativeCasePreview spec={draft.nativeCase} />
+              ) : null}
+              <label className="grid gap-1 text-xs">
+                <span className="font-medium text-[var(--color-text-muted)]">
+                  {hasNativeCase(draft)
+                    ? "Replace with expression (optional)"
+                    : "Expression"}
+                </span>
+                <Textarea
+                  ref={expressionRef}
+                  value={draft.advancedExpression}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      advancedExpression: event.target.value,
+                      nativeCase: event.target.value.trim()
+                        ? null
+                        : current.nativeCase,
+                    }))
+                  }
+                  placeholder={
+                    hasNativeCase(draft)
+                      ? "Leave empty to keep native CASE…"
+                      : nullZeroPlaceholder(preferredColumn)
+                  }
+                  className="min-h-28 font-mono"
+                  aria-label="Advanced pre-join key expression"
+                />
+                <span className="text-[var(--color-text-subtle)]">
+                  Upstream columns only — joined-table columns are not in scope
+                  until after the merge.
+                </span>
+              </label>
+            </div>
           )}
 
           <div className="flex justify-end gap-2 border-t border-[var(--color-border-subtle)] pt-4">
@@ -439,5 +466,5 @@ export function PreJoinKeyModal({
 
 function nullZeroPlaceholder(column: string): string {
   const col = column || "c.venture_id";
-  return `CASE WHEN ${col}.isna() | (${col} == 0) THEN 1 ELSE ${col} END`;
+  return `Native CASE on ${col} (null/zero → default)`;
 }

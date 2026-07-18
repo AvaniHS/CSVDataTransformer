@@ -3,15 +3,14 @@ import {
   columnOptionsForScopes,
   upstreamScopesForJoin,
 } from "@/lib/joins/scope";
-import { upstreamAliasBeforeJoin } from "@/lib/preJoinKeys/labels";
+import { rootAliasForPreJoinKeys } from "@/lib/preJoinKeys/labels";
 import type { Blueprint } from "@/lib/blueprints";
 import type { UploadedSourceFile } from "@/types/files";
 import type { FilterNode } from "@/types/filters";
 import type { JoinConditionNode } from "@/types/joins";
-import {
-  beforeJoinIndexForKeyIndex,
-  toPreJoinKeyQualifiedRef,
-} from "@/types/preJoinKeys";
+import { toPreJoinKeyQualifiedRef } from "@/types/preJoinKeys";
+
+export { rootAliasForPreJoinKeys };
 
 export function preJoinKeyQualifiedRefAt(
   blueprint: Blueprint,
@@ -21,28 +20,24 @@ export function preJoinKeyQualifiedRefAt(
   if (!key?.outputName.trim()) {
     return null;
   }
-  const alias = upstreamAliasBeforeJoin(
-    blueprint,
-    beforeJoinIndexForKeyIndex(keyIndex),
+  return toPreJoinKeyQualifiedRef(
+    rootAliasForPreJoinKeys(blueprint),
+    key.outputName.trim(),
   );
-  return toPreJoinKeyQualifiedRef(alias, key.outputName.trim());
 }
 
 /**
- * Pre-join keys visible to join ON at `joinIndex`.
- * A key is available when it materializes at or before this join's slot.
+ * Pre-join keys visible on join ON.
+ * Engine runs all `pre_join_derivations` before the join loop, so every named
+ * key is available for every join (qualified as `{root_alias}.{name}`).
  */
 export function preJoinKeyOptionsForJoin(
   blueprint: Blueprint,
-  joinIndex: number,
+  _joinIndex?: number,
 ): ComboboxOption[] {
   const options: ComboboxOption[] = [];
 
   (blueprint.preJoinKeys ?? []).forEach((key, index) => {
-    const beforeJoinIndex = beforeJoinIndexForKeyIndex(index);
-    if (beforeJoinIndex > joinIndex) {
-      return;
-    }
     const ref = preJoinKeyQualifiedRefAt(blueprint, index);
     if (!ref) {
       return;
@@ -50,14 +45,14 @@ export function preJoinKeyOptionsForJoin(
     options.push({
       value: ref,
       label: `${ref} (pre-join key)`,
-      keywords: key.outputName,
+      keywords: `${key.outputName} pre-join key`,
     });
   });
 
   return options;
 }
 
-/** Upstream columns + pre-join key outputs for Match / Compound left operands. */
+/** Pre-join key outputs (first) + upstream columns for Match / Compound left operands. */
 export function joinLeftOperandOptions(
   blueprint: Blueprint,
   sourceFiles: UploadedSourceFile[],
@@ -67,7 +62,37 @@ export function joinLeftOperandOptions(
     upstreamScopesForJoin(blueprint, joinIndex),
     sourceFiles,
   );
-  return [...columns, ...preJoinKeyOptionsForJoin(blueprint, joinIndex)];
+  // Keys first so they are not buried under long column lists.
+  return [...preJoinKeyOptionsForJoin(blueprint, joinIndex), ...columns];
+}
+
+/**
+ * All qualified columns valid on either side of join ON (step 64 / samples).
+ *
+ * Match-columns UX prefers upstream→joined, but compound ON (and engine samples)
+ * may put the joined alias on the left — e.g. ``reg.region_name IS_NOT_NULL`` or
+ * ``dept.name LIKE …``.
+ */
+export function joinOnOperandOptions(
+  blueprint: Blueprint,
+  sourceFiles: UploadedSourceFile[],
+  joinIndex: number,
+  join: { alias: string; sourceFileId: string },
+): ComboboxOption[] {
+  const upstream = joinLeftOperandOptions(blueprint, sourceFiles, joinIndex);
+  const joined =
+    join.sourceFileId && join.alias.trim()
+      ? columnOptionsForScopes(
+          [{ alias: join.alias.trim(), sourceFileId: join.sourceFileId }],
+          sourceFiles,
+        )
+      : [];
+
+  const byValue = new Map<string, ComboboxOption>();
+  for (const option of [...upstream, ...joined]) {
+    byValue.set(option.value, option);
+  }
+  return [...byValue.values()];
 }
 
 /** Collect qualified column refs used on the left of join predicates. */
@@ -102,8 +127,8 @@ export function joinLeftRefsAreValid(
 }
 
 /**
- * Named pre-join keys referenced in ON but not available at this join index
- * (missing, renamed, or defined after this join).
+ * Named pre-join keys referenced in ON but not present in the key list
+ * (deleted/renamed). All defined keys are available at every join index.
  */
 export function findUnavailablePreJoinKeyRefs(
   blueprint: Blueprint,
@@ -113,20 +138,23 @@ export function findUnavailablePreJoinKeyRefs(
   const available = new Set(
     preJoinKeyOptionsForJoin(blueprint, joinIndex).map((option) => option.value),
   );
-  const allNamedKeys = new Set(
-    (blueprint.preJoinKeys ?? [])
-      .map((_, index) => preJoinKeyQualifiedRefAt(blueprint, index))
-      .filter((ref): ref is string => Boolean(ref)),
-  );
 
   const missing: string[] = [];
   for (const ref of collectJoinLeftColumnRefs(conditions)) {
-    if (!allNamedKeys.has(ref)) {
-      continue;
-    }
-    if (!available.has(ref)) {
+    // Only flag refs that look like current/former pre-join outputs:
+    // they use the root alias and match a known key name, or were listed.
+    if (!available.has(ref) && isKnownPreJoinKeyRef(blueprint, ref)) {
       missing.push(ref);
     }
   }
   return missing;
+}
+
+function isKnownPreJoinKeyRef(blueprint: Blueprint, ref: string): boolean {
+  const named = new Set(
+    (blueprint.preJoinKeys ?? [])
+      .map((_, index) => preJoinKeyQualifiedRefAt(blueprint, index))
+      .filter((value): value is string => Boolean(value)),
+  );
+  return named.has(ref);
 }

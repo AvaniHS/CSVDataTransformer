@@ -1,35 +1,27 @@
 import type { Blueprint } from "@/lib/blueprints";
-import { beforeJoinIndexForKeyIndex } from "@/types/preJoinKeys";
 
+/** Engine materializes pre-join keys on the root alias only. */
+export function rootAliasForPreJoinKeys(blueprint: Blueprint): string {
+  return blueprint.sources.rootAlias.trim() || "root";
+}
+
+/** @deprecated Prefer rootAliasForPreJoinKeys — keys always live on root. */
 export function upstreamAliasBeforeJoin(
   blueprint: Blueprint,
-  beforeJoinIndex: number,
+  _beforeJoinIndex?: number,
 ): string {
-  if (beforeJoinIndex <= 0) {
-    return blueprint.sources.rootAlias.trim() || "root";
-  }
-
-  const priorJoin = blueprint.joins[beforeJoinIndex - 1];
-  return priorJoin?.alias.trim() || `join_${beforeJoinIndex}`;
+  return rootAliasForPreJoinKeys(blueprint);
 }
 
 export function preJoinKeyPlacementLabel(
   blueprint: Blueprint,
-  keyIndex: number,
+  _keyIndex?: number,
 ): string {
-  const beforeJoinIndex = beforeJoinIndexForKeyIndex(keyIndex);
-  const alias = upstreamAliasBeforeJoin(blueprint, beforeJoinIndex);
+  const alias = rootAliasForPreJoinKeys(blueprint);
 
   if (blueprint.joins.length === 0) {
     return `On ${alias} (before any join)`;
   }
 
-  if (beforeJoinIndex >= blueprint.joins.length) {
-    return `On ${alias} (after all joins)`;
-  }
-
-  const joinFile = blueprint.joins[beforeJoinIndex]?.alias.trim();
-  return joinFile
-    ? `Before join ${beforeJoinIndex + 1} (${alias})`
-    : `Before join ${beforeJoinIndex + 1}`;
+  return `On ${alias} (before joins)`;
 }

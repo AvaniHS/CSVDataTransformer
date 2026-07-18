@@ -24,6 +24,7 @@ import {
   VIEWPORT_SECTIONS,
   type ViewportSectionId,
 } from "@/types/workspace";
+import type { ValidationSection } from "@/types/validation";
 
 type BlueprintViewportProps = {
   activeBlueprint: Blueprint;
@@ -151,8 +152,11 @@ export function BlueprintViewport({ activeBlueprint }: BlueprintViewportProps) {
           </p>
         </div>
         {activeBlueprintIssues.length > 0 ? (
-          <div className="mt-2">
-            <ValidationBanner issues={activeBlueprintIssues} />
+          <div className="mt-2 max-w-3xl">
+            <ValidationBanner
+              issues={activeBlueprintIssues}
+              focusSection={currentStepId as ValidationSection}
+            />
           </div>
         ) : null}
       </div>

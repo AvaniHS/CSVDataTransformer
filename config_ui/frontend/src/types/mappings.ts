@@ -1,6 +1,10 @@
-/** Per-blueprint mapping rows — maps to engine `mappings[]` (§5.3.7). */
+/** Per-blueprint mapping rows — maps to engine `mappings[]` (§5.3.8). */
 
-export type MappingValueSource = "DIRECT" | "DERIVED" | "CONSTANT";
+export type MappingValueSource =
+  | "DIRECT"
+  | "DERIVED"
+  | "CONSTANT"
+  | "EXPRESSION";
 
 /** UI cast shorthand — adapter maps to engine dtypes on export. */
 export type MappingCastUi = "str" | "int" | "float" | "bool";
@@ -8,7 +12,11 @@ export type MappingCastUi = "str" | "int" | "float" | "bool";
 export type BlueprintMapping = {
   id: string;
   targetColumn: string;
-  /** UI value source; CONSTANT adapts to engine EXPRESSION literal on export. */
+  /**
+   * UI value source.
+   * - CONSTANT → engine EXPRESSION quoted literal on export
+   * - EXPRESSION → engine EXPRESSION formula as-is (step 62)
+   */
   sourceType: MappingValueSource;
   sourceValue: string;
   castTo: MappingCastUi;
@@ -20,6 +28,7 @@ export const MAPPING_VALUE_SOURCE_OPTIONS = [
   { value: "DIRECT", label: "Source column" },
   { value: "DERIVED", label: "Derived column" },
   { value: "CONSTANT", label: "Hard-coded value" },
+  { value: "EXPRESSION", label: "Expression (advanced)" },
 ] as const;
 
 export const MAPPING_CAST_OPTIONS = [

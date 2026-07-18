@@ -90,7 +90,7 @@ Follow [`REQUIREMENTS.md` §3.4](REQUIREMENTS.md). Engagement comes from **clari
 * **Context panel:** during filters, joins, derivations, and mappings, show `alias.column` and `deriv.*` names the user can reference.
 * **Searchable token lists (steps 51–52):** long scoped token sidebars / section pools must support filter-as-you-type (not a static scroll-only list). Prefer one shared component for Derivation + Pre-join key Advanced sidebars.
 * **Resizable shell panels (steps 53–55):** Blueprints sidebar (when expanded) and in-viewport step navigator widths are drag-resizable via a thin divider (↔ cursor), with min/max clamps and `sessionStorage` persistence. UI chrome only — not exported JSON.
-* **Inline validation:** field-level errors under inputs; step-level summary at top when Continue is blocked.
+* **Inline validation:** field-level errors under inputs; step-level summary at top when Continue is blocked. Cascade banner stays compact with **Show details** expand (step **68**).
 * **Feedback:** toast or banner on upload success/failure, validate pass/fail, export complete.
 * **Schema preview:** tabular header + sample rows after source upload; header-only confirmation for targets.
 
@@ -193,9 +193,15 @@ Mirror parent engine API discipline ([`../docs/codeSanityGuilinesForAI.md` §7](
 | **Optional parent package** | BE may `pip install -e` parent for shared G0 validator — but FE never does. |
 | **Schema is law** | Generated JSON must validate against `schema/config.schema.json`. |
 | **Engine order** | Emit pipeline arrays in engine order: mappings before `post_filters` in JSON even though wizard UX order is Mapping → Post-filters (step 40). |
-| **Post-filter export** | Emit sample-shaped `post_filters` as expression objects with unqualified target names (step 42); do not require parent engine package changes for authoring. |
-| **Join ON** | Predicates + nested AND/OR groups only (steps 43–44, 48). Prefer merge-safe `upstream.col == joined.col`. No SQL CASE / expression on ON. CASE-like keys → **Pre-join keys** (steps 46–50, §5.3.4); Join null/zero mode removed in step 50. |
-| **Pre-join keys** | Separate wizard step before Joins; reuse derivation builder patterns; upstream scope only. Export official `pre_join_derivations[]` (steps 49 / 56, parent **9.21**) separate from `joins[].conditions` / `derivations[]`; omit when empty. Validates against parent `schema/config.schema.json`. |
+| **Post-filter export** | Emit dual sample-shaped `post_filters`: predicate / nested group **and** expression objects with unqualified target names (step **58**). Do not invent `alias.column` / `alias__column` in post-filters; do not flatten to a single form. |
+| **Filter dialect** | Frozen sample refs (step **59**): pre/join `alias.column`; post bare `target_column`; never emit physical `alias__column`. Fail-first on export if dialect is violated; token lists must only offer sample-safe tokens. |
+| **Join ON** | Predicates + nested AND/OR groups only (steps 43–44, 48). Prefer merge-safe `upstream.col == joined.col`. Compound ON may also use joined-alias columns on either side when samples require it (e.g. post-merge filters). No SQL CASE / expression on ON. CASE-like keys → **Pre-join keys** (steps 46–50, §5.3.4); Join null/zero mode removed in step 50. |
+| **Pre-join keys** | Separate wizard step before Joins; reuse derivation builder patterns. Builder/token scope is **root frame only** (engine runs `pre_join_derivations` before joins — step **65**). Export official `pre_join_derivations[]` (steps 49 / 56, parent **9.21**) separate from `joins[].conditions` / `derivations[]`; omit when empty. Join ON dropdowns list all named keys as `{root_alias}.{name}` for every join (keys first). Validates against parent `schema/config.schema.json`. |
+| **Native CASE** | Hydrate/export engine `transform_type: "CASE"` with ordered `branches` / `when` / `then` / `else` / `comment` for pre-join keys and post-join derivations (step **61**). Do not silently flatten CASE to empty EXPRESSION. Null/zero recipe emits native CASE; COALESCE-style recipe may remain EXPRESSION. UI CASE preview is single-line spaces only (step **67**) — export remains structured JSON, not a multi-line string. |
+| **EXPRESSION whitespace** | Collapse newlines/tabs to single spaces when emitting Advanced `transform_type: "EXPRESSION"` strings (step **66**). Multi-line editors are UX-only. |
+| **Mapping EXPRESSION** | Distinguish quoted literal EXPRESSION (guided Constant) from formula EXPRESSION (advanced mode) on hydrate/export (step **62**). Never unquote a formula into a hard-coded constant; advanced formulas export as-is. |
+| **Mapping DERIVED refs** | Emit `source_type: "DERIVED"` with `source_value: "deriv.{name}"` where `{name}` is `[a-zA-Z_][\w]*` (step **69** / engine G0). Block invalid derivation names in UI; normalize bare identifiers on export; fail-first with plain-language errors. |
+| **Validation banner** | Keep cascade banner compact; summarize repeated mapping errors; provide **Show details** / **Hide details** (step **68**). Do not let long issue lists crowd out the active step body. |
 
 ### 4.3 Session & file handling
 
@@ -307,11 +313,13 @@ Per [`REQUIREMENTS.md`](REQUIREMENTS.md), users pick columns and operators from 
 | Join conditions | Column dropdowns per alias; operator dropdown |
 | Pre-filters | Column dropdown + operator; expression mode is advanced escape hatch |
 | Mappings DIRECT | `alias.column` dropdown |
-| Mappings DERIVED | `deriv.name` dropdown |
+| Mappings DERIVED | `deriv.name` dropdown; name must be a G0 identifier (step **69**); no free-typed expressions |
+| Mappings CONSTANT | Plain text literal; export quotes as engine `EXPRESSION` |
+| Mappings EXPRESSION | Monospace formula as-is (step **62**); never reinterpret as Constant |
 | `cast_to` | Fixed enum dropdown |
 | `join_type` | Fixed enum dropdown |
 
-**Advanced expression** fields (derivations, EXPRESSION mappings) are allowed with helper text linking to engine expression rules. Validate on blur via BE where possible.
+**Advanced expression** fields (derivations, mapping EXPRESSION, filter expression nodes) are allowed with helper text linking to engine expression rules. Validate on blur via BE where possible.
 
 ---
 
@@ -397,12 +405,21 @@ Prefix: `/api/v1/`. Default dev URL: `http://localhost:8002` (avoid clash with t
 * Unit: target CSV with data rows rejected at upload.
 * Unit: config generator emits mappings before `post_filters` in JSON.
 * Unit: join `pre_filters` use join alias only.
+* Unit: dual post-filter export preserves predicate/group and expression forms (step **58**).
+* Unit: filter dialect rejects physical / bad post-filter refs (step **59**).
+* Unit: native CASE hydrate/export fidelity (`test_case_fidelity.py`, step **61**).
+* Unit: mapping EXPRESSION quoted-literal vs formula fidelity (`test_mapping_expression_fidelity.py`, step **62**).
+* Unit: EXPRESSION whitespace collapse + DERIVED `deriv.name` normalize (steps **66**, **69**).
 * Integration: full session → generate → validate passes for use cases A–D fixtures.
+* Integration: step **60** kitchen-sink acceptance (`test_acceptance_60.py`) — import expanded `sampleConfig.json`, compound ON, stakeholder pre-join → parent validate + run.
+* Integration: step **64** lossless `manual_advanced` acceptance (`test_acceptance_64.py`) — hydrate/export semantics + API import/generate + parent run matches `samples/manual_advanced/expected/`.
 * API: assert error JSON shape and HTTP status codes.
 
 ### 9.2 Frontend
 
 * Component tests for shared builders (`FilterBuilder`, `ColumnPicker`) with React Testing Library.
+* Component tests for `ValidationBanner` expand/collapse summary (step **68**).
+* Unit: pre-join keys appear on every join ON operand list (step **65**).
 * Step tests: Continue disabled when required fields missing.
 * Contract test (optional v1): mock API or use MSW against OpenAPI examples.
 * Do not snapshot-test entire pages — test behavior and accessibility roles.
@@ -452,6 +469,13 @@ Prefix: `/api/v1/`. Default dev URL: `http://localhost:8002` (avoid clash with t
 * Do not store uploaded files only in browser memory without BE session backing.
 * Do not duplicate conflicting validation rules — BE is the source of truth for G0.
 * Do not hardcode transform API port 8001 into config UI without documenting both services.
+* Do not flatten post-filters to a single form when samples use dual predicate/group + expression (step **58**).
+* Do not flatten native `CASE` derivations/pre-join keys to empty EXPRESSION (step **61**).
+* Do not unquote formula mapping EXPRESSION values into guided Constant (step **62**).
+* Do not emit multi-line `\n` inside Advanced `EXPRESSION` strings on export (step **66**).
+* Do not hide pre-join keys from Join ON dropdowns or qualify them with a non-root alias (step **65**).
+* Do not emit DERIVED mappings that are not `deriv.{identifier}` (step **69**).
+* Do not dump unbounded validation lists that crowd out the step body — summarize + Show details (step **68**).
 
 ---
 

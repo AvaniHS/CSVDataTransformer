@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
+from backend.domain.filter_dialect import (
+    FilterDialectScope,
+    assert_engine_filter_dialect,
+)
 from backend.exceptions import ConfigBuildError
 
 LOCAL_FILE_CONNECTION_REF = "local_file_system"
@@ -75,19 +80,35 @@ def _adapt_blueprint(
     root_id = sources.get("rootSourceFileId")
     root_file = source_by_id.get(root_id) if root_id else None
 
+    blueprint_id = str(
+        blueprint.get("blueprintId") or blueprint.get("id") or "bp_unknown"
+    )
+
     joins_out = []
     for join in blueprint.get("joins") or []:
         file = source_by_id.get(join.get("sourceFileId"))
-        joins_out.append(
-            {
-                "join_type": join.get("joinType") or "LEFT",
-                "connection_ref": LOCAL_FILE_CONNECTION_REF,
-                "file_name": (file or {}).get("fileName") or "",
-                "alias": (join.get("alias") or "").strip(),
-                "conditions": _adapt_filter_nodes(join.get("conditions") or []),
-                "pre_filters": _adapt_filter_nodes(join.get("preFilters") or []),
-            }
+        join_row: dict[str, Any] = {
+            "join_type": join.get("joinType") or "LEFT",
+            "connection_ref": LOCAL_FILE_CONNECTION_REF,
+            "file_name": (file or {}).get("fileName") or "",
+            "alias": (join.get("alias") or "").strip(),
+            "conditions": _adapt_filter_nodes(
+                join.get("conditions") or [],
+                scope="join",
+                field_prefix="sources.joins.conditions",
+                blueprint_id=blueprint_id,
+            ),
+        }
+        join_pre_filters = _adapt_filter_nodes(
+            join.get("preFilters") or [],
+            scope="join",
+            field_prefix="sources.joins.pre_filters",
+            blueprint_id=blueprint_id,
         )
+        # Sample-shaped: omit empty join pre_filters (step 64).
+        if join_pre_filters:
+            join_row["pre_filters"] = join_pre_filters
+        joins_out.append(join_row)
 
     derivations = [
         d
@@ -114,9 +135,7 @@ def _adapt_blueprint(
 
     result: dict[str, Any] = {
         "sequence_order": int(blueprint.get("sequenceOrder") or 0),
-        "blueprint_id": blueprint.get("blueprintId")
-        or blueprint.get("id")
-        or "bp_unknown",
+        "blueprint_id": blueprint_id,
         "comment": blueprint.get("label") or "",
         "target": {
             "connection_ref": LOCAL_FILE_CONNECTION_REF,
@@ -133,15 +152,25 @@ def _adapt_blueprint(
             },
             "joins": joins_out,
         },
-        "pre_filters": _adapt_filter_nodes(blueprint.get("rootPreFilters") or []),
+        "pre_filters": _adapt_filter_nodes(
+            blueprint.get("rootPreFilters") or [],
+            scope="pre",
+            field_prefix="pre_filters",
+            blueprint_id=blueprint_id,
+        ),
         "derivations": derivations,
         # Engine order: mappings before post_filters
         "mappings": mappings,
-        "post_filters": _adapt_post_filter_nodes(blueprint.get("postFilters") or []),
+        # Dual-form post_filters (step 58) + frozen dialect (step 59).
+        "post_filters": _adapt_filter_nodes(
+            blueprint.get("postFilters") or [],
+            scope="post",
+            field_prefix="post_filters",
+            blueprint_id=blueprint_id,
+        ),
     }
-    # Provisional field (§10.2 item 4) — omit when empty so G0 still passes.
+    # Official contract (§5.3.4 / Phase 9.21) — omit empty array so exports stay sample-shaped.
     if pre_join_derivations:
-        # Insert after pre_filters for readable JSON order.
         ordered: dict[str, Any] = {}
         for key, value in result.items():
             ordered[key] = value
@@ -151,111 +180,21 @@ def _adapt_blueprint(
     return result
 
 
-def _adapt_filter_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [_adapt_filter_node(node) for node in nodes]
-
-
-def _adapt_post_filter_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Sample-compatible post_filters: expression + unqualified target names (step 42)."""
-    adapted: list[dict[str, Any]] = []
-    for node in nodes:
-        value = _filter_node_to_expression(node)
-        if value:
-            adapted.append({"type": "expression", "value": value})
-    return adapted
-
-
-def _filter_node_to_expression(node: dict[str, Any]) -> str | None:
-    kind = node.get("kind")
-    if kind == "expression" or node.get("type") == "expression":
-        value = str(node.get("value") or "").strip()
-        return value or None
-
-    if kind == "group" or ("logic" in node and "conditions" in node):
-        parts = [
-            part
-            for part in (
-                _filter_node_to_expression(child)
-                for child in (node.get("conditions") or [])
-            )
-            if part
-        ]
-        if not parts:
-            return None
-        if len(parts) == 1:
-            return parts[0]
-        joiner = " or " if (node.get("logic") or "AND") == "OR" else " and "
-        return joiner.join(f"({part})" for part in parts)
-
-    return _predicate_to_expression(node)
-
-
-def _predicate_to_expression(node: dict[str, Any]) -> str | None:
-    left = str(node.get("left") or "").strip()
-    if not left:
-        return None
-
-    operator = str(node.get("operator") or "==")
-    if operator in NULL_FILTER_OPERATORS:
-        return f"{left}.isna()" if operator == "IS_NULL" else f"{left}.notna()"
-
-    right_raw = node.get("right")
-    right_type = node.get("rightType") or node.get("right_type") or "literal"
-
-    if operator in {"IN", "NOT_IN"}:
-        if right_type == "literal":
-            items = _parse_literal_list(str(right_raw or ""))
-            formatted = [_format_expression_literal(item) for item in items]
-        elif isinstance(right_raw, list):
-            formatted = [_format_expression_literal(str(item)) for item in right_raw]
-        else:
-            formatted = [str(right_raw or "").strip()]
-        formatted = [item for item in formatted if item]
-        if not formatted:
-            return None
-        list_expr = "[" + ", ".join(formatted) + "]"
-        return f"{left} in {list_expr}" if operator == "IN" else f"{left} not in {list_expr}"
-
-    right_text = str(right_raw or "").strip()
-    if not right_text:
-        return None
-
-    if operator == "LIKE":
-        pattern = (
-            _format_expression_literal(right_text)
-            if right_type == "literal"
-            else right_text
-        )
-        return f"{left}.str.contains({pattern}, regex=True, na=False)"
-
-    if operator == "NOT_LIKE":
-        pattern = (
-            _format_expression_literal(right_text)
-            if right_type == "literal"
-            else right_text
-        )
-        return f"~{left}.str.contains({pattern}, regex=True, na=False)"
-
-    right_expr = (
-        right_text if right_type == "column" else _format_expression_literal(right_text)
+def _adapt_filter_nodes(
+    nodes: list[dict[str, Any]],
+    *,
+    scope: FilterDialectScope,
+    field_prefix: str,
+    blueprint_id: str | None = None,
+) -> list[dict[str, Any]]:
+    adapted = [_adapt_filter_node(node) for node in nodes]
+    assert_engine_filter_dialect(
+        adapted,
+        scope=scope,
+        field_prefix=field_prefix,
+        blueprint_id=blueprint_id,
     )
-    return f"{left} {operator} {right_expr}"
-
-
-def _format_expression_literal(raw: str) -> str:
-    trimmed = raw.strip()
-    if not trimmed:
-        return "''"
-    if (trimmed.startswith("'") and trimmed.endswith("'")) or (
-        trimmed.startswith('"') and trimmed.endswith('"')
-    ):
-        return trimmed
-    if trimmed.lower() in {"true", "false"}:
-        return trimmed.lower()
-    if re.fullmatch(r"-?\d+(\.\d+)?", trimmed):
-        return trimmed
-    escaped = trimmed.replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
+    return adapted
 
 
 def _adapt_filter_node(node: dict[str, Any]) -> dict[str, Any]:
@@ -265,7 +204,10 @@ def _adapt_filter_node(node: dict[str, Any]) -> dict[str, Any]:
     if kind == "group":
         return {
             "logic": node.get("logic") or "AND",
-            "conditions": _adapt_filter_nodes(node.get("conditions") or []),
+            "conditions": [
+                _adapt_filter_node(child)
+                for child in (node.get("conditions") or [])
+            ],
         }
 
     operator = node.get("operator") or "EQ"
@@ -274,8 +216,11 @@ def _adapt_filter_node(node: dict[str, Any]) -> dict[str, Any]:
 
     right = node.get("right")
     right_type = node.get("rightType") or "column"
-    if right_type == "literal" and operator in {"IN", "NOT_IN"}:
-        right = _parse_literal_list(str(right or ""))
+    if right_type == "literal":
+        if operator in {"IN", "NOT_IN"}:
+            right = _parse_literal_list(str(right or ""))
+        elif isinstance(right, str):
+            right = _parse_literal(right)
 
     return {
         "left": node.get("left") or "",
@@ -303,12 +248,27 @@ def _adapt_derivation(derivation: dict[str, Any]) -> dict[str, Any] | None:
     operation = derivation.get("operation")
     mode = derivation.get("mode")
     args = list(derivation.get("args") or [])
+    native_case = derivation.get("nativeCase")
+
+    if isinstance(native_case, dict) and native_case.get("branches"):
+        branches = _adapt_case_branches(native_case.get("branches") or [])
+        if not branches:
+            return None
+        row: dict[str, Any] = {
+            "variable_name": variable_name,
+            "transform_type": "CASE",
+            "branches": branches,
+            "else": native_case.get("elseValue", native_case.get("else")),
+        }
+        if comment:
+            row["comment"] = comment
+        return row
 
     if operation == "REGEXP_REPLACE" and mode == "visual":
         source = (args[0] if args else "").strip()
         if not source:
             return None
-        row: dict[str, Any] = {
+        row = {
             "variable_name": variable_name,
             "transform_type": "REGEXP_REPLACE",
             "source": source,
@@ -320,9 +280,13 @@ def _adapt_derivation(derivation: dict[str, Any]) -> dict[str, Any] | None:
         return row
 
     if mode == "advanced":
-        expression = (derivation.get("advancedExpression") or "").strip()
+        expression = _normalize_expression_whitespace(
+            derivation.get("advancedExpression") or "",
+        )
     else:
-        expression = (_visual_to_expression(operation, args) or "").strip()
+        expression = _normalize_expression_whitespace(
+            _visual_to_expression(operation, args) or "",
+        )
 
     if not expression:
         return None
@@ -335,6 +299,37 @@ def _adapt_derivation(derivation: dict[str, Any]) -> dict[str, Any] | None:
     if comment:
         row["comment"] = comment
     return row
+
+
+def _adapt_case_branches(
+    branches: list[Any],
+    *,
+    field_prefix: str = "derivations.CASE.branches",
+    blueprint_id: str | None = None,
+) -> list[dict[str, Any]]:
+    adapted: list[dict[str, Any]] = []
+    for index, branch in enumerate(branches):
+        if not isinstance(branch, dict):
+            continue
+        when_node = branch.get("when")
+        if not isinstance(when_node, dict):
+            continue
+        when = _adapt_filter_node(when_node)
+        if when.get("type") == "expression":
+            continue
+        assert_engine_filter_dialect(
+            [when],
+            scope="pre",
+            field_prefix=f"{field_prefix}[{index}].when",
+            blueprint_id=blueprint_id,
+        )
+        adapted.append({"when": when, "then": branch.get("then")})
+    return adapted
+
+
+def _normalize_expression_whitespace(expression: str) -> str:
+    """Collapse newlines/tabs from multi-line editors into single spaces."""
+    return " ".join(str(expression).split())
 
 
 def _visual_to_expression(operation: str | None, args: list[Any]) -> str | None:
@@ -385,9 +380,20 @@ def _adapt_mapping(mapping: dict[str, Any]) -> dict[str, Any] | None:
 
     if source_type_ui == "DERIVED":
         source_type = "DERIVED"
+        source_value = _normalize_derived_mapping_ref(source_value)
+        if not source_value:
+            raise ConfigBuildError(
+                "DERIVED mapping must use deriv.{name} "
+                "(letters, numbers, underscore — no spaces). "
+                f"Got '{mapping.get('sourceValue') or ''}' for target "
+                f"'{target_column}'."
+            )
     elif source_type_ui == "CONSTANT":
         source_type = "EXPRESSION"
         source_value = _quote_constant(source_value)
+    elif source_type_ui == "EXPRESSION":
+        # Advanced formula — emit engine EXPRESSION as-is (step 62).
+        source_type = "EXPRESSION"
     else:
         source_type = "DIRECT"
 
@@ -407,6 +413,22 @@ def _adapt_mapping(mapping: dict[str, Any]) -> dict[str, Any] | None:
         row["default_value"] = default_value
 
     return row
+
+
+_DERIVED_MAPPING_REF = re.compile(r"^deriv\.([a-zA-Z_][\w]*)$")
+_DERIVATION_IDENT = re.compile(r"^[a-zA-Z_][\w]*$")
+
+
+def _normalize_derived_mapping_ref(value: str) -> str | None:
+    """Ensure DERIVED source_value is engine-valid ``deriv.name``."""
+    trimmed = (value or "").strip()
+    if not trimmed:
+        return None
+    if _DERIVED_MAPPING_REF.match(trimmed):
+        return trimmed
+    if _DERIVATION_IDENT.match(trimmed):
+        return f"deriv.{trimmed}"
+    return None
 
 
 def _cast_ui_to_engine(cast: str) -> str:
@@ -429,5 +451,61 @@ def _quote_constant(value: str) -> str:
     return f"'{escaped}'"
 
 
-def _parse_literal_list(value: str) -> list[str]:
-    return [part.strip() for part in value.split(",") if part.strip()]
+def _parse_literal_list(value: str) -> list[Any]:
+    """Parse editable IN-list text while preserving scalar literal types."""
+    return [
+        _parse_literal(part.strip())
+        for part in _split_literal_list(value)
+        if part.strip()
+    ]
+
+
+def _split_literal_list(value: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    escaped = False
+
+    for char in value:
+        if escaped:
+            current.append(char)
+            escaped = False
+            continue
+        if char == "\\" and quote is not None:
+            current.append(char)
+            escaped = True
+            continue
+        if char in {"'", '"'}:
+            current.append(char)
+            quote = char if quote is None else None if quote == char else quote
+            continue
+        if char == "," and quote is None:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+
+    parts.append("".join(current))
+    return parts
+
+
+def _parse_literal(value: str) -> Any:
+    if value.startswith('"') and value.endswith('"'):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, str):
+                return parsed
+        except json.JSONDecodeError:
+            # Preserve malformed quoted input for G0 to reject with context.
+            pass
+    if value.startswith("'") and value.endswith("'"):
+        return value[1:-1].replace("\\'", "'").replace("\\\\", "\\")
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    if value == "null":
+        return None
+    if re.fullmatch(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?", value):
+        return float(value) if any(char in value for char in ".eE") else int(value)
+    return value

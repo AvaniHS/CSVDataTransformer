@@ -407,7 +407,7 @@ def main() -> int:
             )
             report(22, "Use case D - same source, different mappings", ok, f"maps={maps}")
 
-            # 24 + 25 round-trip sampleConfig
+            # 24 + 25 round-trip expanded sampleConfig (Option A / step 60)
             sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
             sid = client.post("/session").json()["sessionId"]
             imp = client.post("/config/import", json={"sessionId": sid, "config": sample})
@@ -416,12 +416,25 @@ def main() -> int:
             ok_imp = imp.status_code == 200
             ok_gen = gen.status_code == 200
             ok_mig = rebuilt.get("migration_id") == sample.get("migration_id")
-            ok_bps = len(rebuilt.get("blueprints") or []) == len(sample.get("blueprints") or [])
+            ok_bps = len(rebuilt.get("blueprints") or []) == len(sample.get("blueprints") or []) == 5
+            advanced = next(
+                (
+                    bp
+                    for bp in (rebuilt.get("blueprints") or [])
+                    if bp.get("blueprint_id") == "bp_advanced_multi_source_transforms"
+                ),
+                {},
+            )
+            join_blob = json.dumps(
+                ((advanced.get("sources") or {}).get("joins") or [{}])[0].get("conditions")
+                or []
+            )
+            ok_compound = '"OR"' in join_blob
             report(
                 24,
-                "Loaded config round-trips (import -> generate)",
-                ok_imp and ok_gen and ok_mig and ok_bps,
-                f"import={imp.status_code} generate={gen.status_code}",
+                "Loaded kitchen-sink config round-trips (import -> generate)",
+                ok_imp and ok_gen and ok_mig and ok_bps and ok_compound,
+                f"import={imp.status_code} generate={gen.status_code} bps={len(rebuilt.get('blueprints') or [])}",
             )
 
             # 25 G0 on all scenarios - validate exported configs from A-D + sample

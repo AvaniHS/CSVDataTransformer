@@ -31,5 +31,6 @@ export function setPreJoinKeyOperation(
     args: next.args,
     pattern: next.pattern,
     replacement: next.replacement,
+    nativeCase: null,
   };
 }
