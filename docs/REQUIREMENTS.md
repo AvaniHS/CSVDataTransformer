@@ -4,10 +4,10 @@
 
 | Field | Value |
 |---|---|
-| Version | 1.6 |
-| Last updated | 2026-06-25 |
-| Source inputs | `rawRequirements.txt`, `sampleConfig.json` |
-| Status | **Finalized** |
+| Version | 1.7 |
+| Last updated | 2026-07-16 |
+| Source inputs | `rawRequirements.txt`, `sampleConfig.json`, Config UI §10.2 |
+| Status | **Phase 9 complete** (comprehensive sample + pre-join keys) |
 
 ---
 
@@ -36,7 +36,7 @@ Each blueprint produces **one target CSV**. A config may define **one or more bl
 
 **Use case B:** Upload `customer_master.csv` + `geo_address_mapping.csv`. Join in one blueprint → one output.
 
-**Use case C:** Each blueprint uses its own source set. Example: full `sampleConfig.json` with 2 blueprints → ZIP with 2 outputs.
+**Use case C:** Each blueprint uses its own source set. The Option A `sampleConfig.json` catalog (Appendix A) with 2+ independent blueprints → ZIP with multiple outputs.
 
 **Use case D — single source split into multiple targets:** Upload **one** CSV (e.g. `orders.csv`). Config defines **two or more blueprints** that all read the same root file. Each blueprint has its own `sequence_order`, filters, derivations, column mappings, and target file — selecting different columns and applying different transforms per output.
 
@@ -77,7 +77,7 @@ In API mode, the service creates an isolated temp workspace per request, maps up
 
 ## 2. Configuration Model
 
-Configuration is a single JSON document. The reference sample is **`sampleConfig.json`** — it demonstrates **direct mapping only** (no filters, derivations, or expressions) for the two most common patterns.
+Configuration is a single JSON document. The primary reference sample is **[`sampleConfig.json`](../sampleConfig.json)** — Option A catalog: direct, advanced, and source-split blueprints (Appendix A). Secondary sales-domain fixture: [`samples/manual_advanced/`](../samples/manual_advanced/README.md).
 
 ### 2.1 Top-Level Metadata
 
@@ -140,8 +140,9 @@ Blueprints in the same config are **independent**. Multiple blueprints may refer
 | `blueprint_id` | Yes | Stable identifier for logging and error reporting. |
 | `sources` | Yes | Root table and optional join definitions. |
 | `target` | Yes | Single output file definition. |
-| `pre_filters` | No | Filters applied before joins. Default: `[]`. |
-| `derivations` | No | Sequential calculated variables. Default: `[]`. |
+| `pre_filters` | No | Filters applied on the root table before pre-join keys and joins. Default: `[]`. |
+| `pre_join_derivations` | No | Computed join keys on the upstream (root) frame before sequential joins. Default: `[]`. See §2.3.5. |
+| `derivations` | No | Sequential calculated variables **after** joins. Default: `[]`. See §2.3.6. |
 | `mappings` | Yes | Target column definitions. |
 | `post_filters` | No | Filters applied after mapping. Default: `[]`. |
 
@@ -168,7 +169,7 @@ Always required. For use case A (single-file transform), this is the **only** so
 | `connection_ref` | Yes | Connection for the join table file. |
 | `file_name` | Yes | Filename for the join table. |
 | `alias` | Yes | Prefix for join table columns. Must be unique within the blueprint. |
-| `conditions` | Yes | Non-empty array of join predicates and/or condition groups. |
+| `conditions` | Yes | Non-empty array of join predicates and/or condition groups. See **Join ON evaluation** below. |
 | `pre_filters` | No | Optional filters on the join table **after read, before merge**. Same forms as blueprint `pre_filters`; references must use this join's `alias` only. Default: `[]`. |
 | `comment` | No | Documentation only. |
 
@@ -176,19 +177,145 @@ Always required. For use case A (single-file transform), this is the **only** so
 
 | Field | Required | Description |
 |---|---|---|
-| `left` | Yes | Qualified column reference, e.g. `cm.id`. |
+| `left` | Yes | Qualified column reference, e.g. `cm.id` or a pre-join key `c.effective_venture_id` (§2.3.5). |
 | `operator` | Yes | See §2.5 — Supported Operators. |
 | `right` | Conditional | Literal value or qualified column reference. Not required for `IS_NULL` / `IS_NOT_NULL`. |
 | `right_type` | Conditional | `column` or `literal`. Required when `right` is present. |
 
-**Join condition — group form (compound logic):**
+**Join condition — group form (compound / nested logic):**
 
 | Field | Required | Description |
 |---|---|---|
 | `logic` | Yes | `AND` or `OR`. |
-| `conditions` | Yes | Array of predicate or nested group objects. |
+| `conditions` | Yes | Array of predicate or **nested** group objects (arbitrary depth). |
 
-**Multi-condition default:** Top-level `conditions` array items are combined with **AND** when not wrapped in an explicit group.
+**Top-level combination:** Items in `joins[].conditions` are combined with **implicit AND**. Wrap siblings in an explicit `{ "logic": "OR"|"AND", "conditions": [...] }` group when you need different boolean structure.
+
+##### Join ON evaluation (merge keys vs post-merge filters)
+
+The engine does **not** evaluate the full ON tree as a single SQL-style join predicate. It splits each join's `conditions` into two phases (implemented in `engine/joins.py` + `PandasExecutionEngine.apply_join`):
+
+| Phase | What qualifies | How it runs |
+|---|---|---|
+| **1. Merge keys** | Predicates where `operator` is `==` (or alias) **and** `right_type` is `column` (both sides are columns) | Passed to `pandas.merge` as `left_on` / `right_on` with `how` from `join_type` |
+| **2. Post-merge filters** | Everything else — literal comparisons, `LIKE` / `NOT_LIKE` / `IN` / null checks, inequality ops, and any **OR** (or mixed) groups that are not pure equality-column AND trees | Evaluated on the **already merged** DataFrame; rows that fail the mask are dropped |
+
+**Merge-key extraction rules:**
+
+1. At least one merge key is **required**. If none are found, the join aborts (fail-first) with an actionable error on `conditions`.
+2. Equality column predicates nested under pure **AND** groups are still collected as merge keys (AND trees flatten for key discovery).
+3. Multiple merge keys → multi-column merge (`left_on` / `right_on` lists in order discovered).
+4. A top-level item that is **only** merge-key equality (or an AND group of only such equalities) is consumed entirely by the merge and is **not** re-applied as a post-merge filter.
+5. Any top-level item that mixes merge keys with non-keys, or uses **OR**, becomes a **post-merge** condition (the merge still uses every equality-column key found while flattening AND children).
+
+**Operand scoping (authoring):** Prefer `left` = upstream / root (including pre-join keys) and `right` = the table being joined when declaring merge keys. Literals and non-equality operators are valid only as post-merge guards.
+
+##### Join-type impact of post-merge filters
+
+`join_type` controls the **merge** only. Post-merge filters always **drop** non-matching rows afterward:
+
+| `join_type` | Merge behavior | After post-merge filter |
+|---|---|---|
+| `INNER` | Only key matches | Filter further restricts matches (same spirit as AND-ing extra predicates) |
+| `LEFT` | Keep all left rows; right cols null when no key match | Rows that fail the post-merge mask are **removed** — including left-only rows that do not satisfy literal/OR/`LIKE` guards. This is **not** a SQL `LEFT JOIN … ON (keys AND extra)` that preserves unmatched left rows when extras fail. |
+| `RIGHT` / `OUTER` | Same pattern for the corresponding pandas `how` | Post-merge drop can eliminate unmatched sides that a pure SQL ON clause would have kept |
+
+**Authoring guidance:** Put **only** merge-safe `col == col` keys in ON when you need true LEFT/RIGHT/OUTER unmatched-row semantics. Put row filters that should not discard unmatched sides in join `pre_filters` (per-table) or later `post_filters` / mappings instead. If you intentionally want “merge on keys then keep only rows matching extra predicates,” nested ON post-merge filters are correct — document that intent in `comment`.
+
+##### Nested join ON example
+
+```json
+"conditions": [
+  {
+    "left": "emp.department_id",
+    "operator": "==",
+    "right": "dept.id",
+    "right_type": "column"
+  },
+  {
+    "logic": "OR",
+    "conditions": [
+      {
+        "left": "dept.status",
+        "operator": "==",
+        "right": "ACTIVE",
+        "right_type": "literal"
+      },
+      {
+        "logic": "AND",
+        "conditions": [
+          {
+            "left": "dept.name",
+            "operator": "LIKE",
+            "right": "%Eng%",
+            "right_type": "literal"
+          },
+          {
+            "left": "dept.code",
+            "operator": "IS_NOT_NULL"
+          }
+        ]
+      }
+    ]
+  }
+]
+```
+
+**Runtime for this example:**
+
+1. **Merge** on `emp.department_id == dept.id` (`LEFT`/`INNER`/… per `join_type`).
+2. **Post-merge filter:** keep rows where `dept.status == 'ACTIVE'` **OR** (`dept.name LIKE '%Eng%'` **AND** `dept.code` is not null).
+
+##### Unsupported on Join ON (contract)
+
+`joins[].conditions` items are **only** predicates or condition groups. Schema / G0 treat join conditions as `predicate | conditionGroup` — **not** the filter `expression` form (§2.3.4).
+
+| Not allowed on Join ON | Why | Supported alternative |
+|---|---|---|
+| `{ "type": "expression", "value": "…" }` | Expression filters are for `pre_filters` / `post_filters` only | Predicate / nested group, or prepare a column then equality-join |
+| SQL `CASE … END` / `COALESCE(…)` embedded in `left` or `right` | Join operands must be column refs or literals; merge needs plain `col == col` | `pre_join_derivations` (§2.3.5) → materialize `{root_alias}.{variable_name}` → ON equality |
+| Free-form pandas / SQL text as a join “key” | Not a schema-valid condition item; cannot be a merge key | Same as above |
+| Post-join `derivations[]` / `deriv.*` as join keys | Derivations run **after** joins (§4) | Pre-join derivations only |
+
+**Invalid (do not emit):**
+
+```json
+"conditions": [
+  {
+    "type": "expression",
+    "value": "emp__department_id == dept__id"
+  }
+]
+```
+
+```json
+"conditions": [
+  {
+    "left": "CASE WHEN emp.department_id IS NULL THEN 0 ELSE emp.department_id END",
+    "operator": "==",
+    "right": "dept.id",
+    "right_type": "column"
+  }
+]
+```
+
+**Valid pattern for CASE-like keys:**
+
+1. Add a `pre_join_derivations` entry (e.g. `CASE` / `EXPRESSION`) that writes `emp.effective_department_id`.
+2. Join with a normal merge-safe predicate:
+
+```json
+"conditions": [
+  {
+    "left": "emp.effective_department_id",
+    "operator": "==",
+    "right": "dept.id",
+    "right_type": "column"
+  }
+]
+```
+
+Config UI and samples must follow this contract. Rejecting expression nodes on `joins[].conditions` at G0 is tracked in Phase **9.7**.
 
 #### 2.3.3 Target
 
@@ -207,40 +334,219 @@ Always required. For use case A (single-file transform), this is the **only** so
 
 #### 2.3.4 Filters
 
-`pre_filters` and `post_filters` accept an array of **predicate objects**, **group objects**, or **expression objects**.
+`pre_filters` and `post_filters` accept an array of **predicate objects**, **group objects**, or **expression objects**. Array entries are applied sequentially (implicit AND across entries). Nested groups use `{ "logic": "AND"|"OR", "conditions": [...] }` as elsewhere.
 
-**Predicate form** (recommended for simple rules):
+| Filter | When (§4) | DataFrame | Column references |
+|---|---|---|---|
+| **Root `pre_filters`** | After extract, before pre-join keys / joins | Root working set | Qualified source columns: `alias.column` (predicates/groups). Expressions: `alias.column` preferred in config; engine may translate to physical `alias__column` before eval |
+| **Join `pre_filters`** | After join file read, before merge | That join table only | This join's `alias` only |
+| **`post_filters`** | After mappings, before write | **Target** DataFrame | **Unqualified target column names** only (same names as `mappings[].target_column`) — never `alias.column`, `alias__column`, or `deriv.*` |
+
+**Not for joins:** The expression filter form must **not** appear under `joins[].conditions`. Join ON allows predicates and groups only (§2.3.2 — Unsupported on Join ON).
+
+##### Shared forms
+
+**Predicate form** (simple rules):
 
 ```json
-{ "left": "cm.status", "operator": "==", "right": "ACTIVE", "right_type": "literal" }
+{ "left": "<column_ref>", "operator": "==", "right": "ACTIVE", "right_type": "literal" }
 ```
 
-**Group form** (compound logic):
+**Group form** (compound / nested logic):
 
 ```json
 {
   "logic": "AND",
   "conditions": [
-    { "left": "tih.invoice_date", "operator": ">=", "right": "2024-01-01", "right_type": "literal" },
-    { "left": "tih.status", "operator": "IN", "right": ["POSTED", "PAID"], "right_type": "literal" }
+    { "left": "<column_ref>", "operator": ">=", "right": "2024-01-01", "right_type": "literal" },
+    { "left": "<column_ref>", "operator": "IN", "right": ["POSTED", "PAID"], "right_type": "literal" }
   ]
 }
 ```
 
-**Expression form** (complex rules):
+**Expression form:**
 
 ```json
 {
   "type": "expression",
-  "value": "(til__unit_price * til__quantity_billed) > 0 and tih__tax_exempt_flag != 1"
+  "value": "<boolean pandas expression over the filter's DataFrame columns>"
 }
 ```
 
-Expression strings use **physical column names** (`alias__column`). The engine translates config dot-notation (`alias.column`) to physical names before evaluation.
+##### Pre-filter examples (source / working-set scope)
 
-#### 2.3.5 Derivations
+```json
+{ "left": "ord.order_status", "operator": "!=", "right": "CANCELLED", "right_type": "literal" }
+```
 
-Sequential list. A variable created at step *N* is available at step *N+1*.
+```json
+{
+  "type": "expression",
+  "value": "ord.qty > 0 and ord.unit_price >= 0"
+}
+```
+
+##### Post-filters (both forms supported end-to-end)
+
+Post-filters run on the **mapped target** frame. Cross-table logic belongs earlier (source/join `pre_filters` or joins) — map the needed columns first, then filter those target names.
+
+**Both** of the following are first-class and valid in the same `post_filters` array:
+
+| Form | Column dialect | Example |
+|---|---|---|
+| Predicate / nested group | Unqualified `target_column` in `left` / column `right` | `{ "left": "status_tier", "operator": "==", "right": "PREMIUM", "right_type": "literal" }` |
+| Expression | Bare target names in `value` (no alias prefix) | `{ "type": "expression", "value": "line_amount > 0" }` |
+
+**Predicate / group example:**
+
+```json
+"post_filters": [
+  {
+    "logic": "OR",
+    "conditions": [
+      {
+        "left": "status_tier",
+        "operator": "==",
+        "right": "PREMIUM",
+        "right_type": "literal"
+      },
+      {
+        "logic": "AND",
+        "conditions": [
+          {
+            "left": "department_name",
+            "operator": "LIKE",
+            "right": "%Eng%",
+            "right_type": "literal"
+          },
+          {
+            "left": "line_amount",
+            "operator": ">",
+            "right": 0,
+            "right_type": "literal"
+          }
+        ]
+      }
+    ]
+  }
+]
+```
+
+**Expression example** (sample-backed shape):
+
+```json
+"post_filters": [
+  {
+    "type": "expression",
+    "value": "line_amount > 0"
+  }
+]
+```
+
+**Mixed array** (implicit AND across entries):
+
+```json
+"post_filters": [
+  {
+    "left": "status_tier",
+    "operator": "IN",
+    "right": ["PREMIUM", "STANDARD"],
+    "right_type": "literal"
+  },
+  {
+    "type": "expression",
+    "value": "line_amount > 0 and contact_email.str.contains('@')"
+  }
+]
+```
+
+**Rules:**
+
+1. Post-filter `left` / expression tokens must match a `mappings[].target_column` (or be a literal `right`). Fail at G0 when a referenced target column does not exist in mappings.
+2. Do **not** use `emp.*`, `dept.*`, `deriv.*`, or `alias__column` in `post_filters`.
+3. Expression `value` is evaluated with `DataFrame.eval` on the target frame — prefer simple boolean expressions over side effects; unsafe constructs abort (fail-first).
+4. Samples and Config UI must demonstrate **both** forms (`sampleConfig.json` A.3 / Config UI step **58**). Expression-only export remains acceptable for a single rule; it is not the only supported shape.
+
+#### 2.3.5 Pre-join Derivations (Computed Join Keys)
+
+Optional sequential list on the blueprint. Used when a join key must be **computed before merge** (e.g. null/zero → default id). This is the supported path for CASE-like join logic.
+
+**When they run:** After root `pre_filters`, **before** sequential joins. They do **not** run inside `joins[].conditions` and are **not** post-join `derivations[]`.
+
+**Shape:** Same transform types as post-join derivations (`EXPRESSION`, `REGEXP_REPLACE`, `CASE`) — reuse the field rules in §2.3.6 — but with different naming and scope.
+
+| Field | Required | Description |
+|---|---|---|
+| `variable_name` | Yes | Output column name (no alias prefix). Must be unique within this blueprint's `pre_join_derivations` list. |
+| `transform_type` | Yes | `EXPRESSION`, `REGEXP_REPLACE`, or `CASE`. |
+| `comment` | No | Documentation only. |
+| *(type-specific fields)* | Yes | Same as §2.3.6 for the chosen `transform_type`. |
+
+**Naming (not `deriv.*`):**
+
+| Context | Format | Example |
+|---|---|---|
+| Config / join ON reference | `{root_alias}.{variable_name}` | `c.effective_venture_id` |
+| Physical column on working DataFrame | `{root_alias}__{variable_name}` | `c__effective_venture_id` |
+
+Outputs are bound to the **root table alias**. Join ON then uses a normal merge-safe equality predicate, e.g. `c.effective_venture_id == v.id`.
+
+**Scope for expressions / CASE `when`:** Root-table columns only (`{root_alias}.*`). Prior pre-join outputs in the same list may be referenced as `{root_alias}.{earlier_variable}`. Join-table columns are **not** available (joins have not run yet).
+
+**Rules:**
+
+1. Omit the field or set `[]` when unused.
+2. Do **not** put SQL `CASE` / `COALESCE` / free-form expression objects on `joins[].conditions` (§2.3.2 — Unsupported on Join ON) — prepare the key here, then join on the materialized column.
+3. Do **not** use the `deriv.` namespace for these outputs; that namespace is reserved for post-join `derivations` (§2.3.6).
+4. `variable_name` must not collide with an existing root CSV column name (fail at G0).
+
+**Example (null/zero → default join key):**
+
+```json
+"pre_filters": [],
+"pre_join_derivations": [
+  {
+    "variable_name": "effective_venture_id",
+    "transform_type": "CASE",
+    "branches": [
+      {
+        "when": {
+          "logic": "OR",
+          "conditions": [
+            { "left": "c.venture_id", "operator": "IS_NULL" },
+            { "left": "c.venture_id", "operator": "==", "right": 0, "right_type": "literal" }
+          ]
+        },
+        "then": 1
+      }
+    ],
+    "else": "c.venture_id",
+    "comment": "Default missing/zero venture_id to 1 before join."
+  }
+],
+"sources": {
+  "root_table": { "file_name": "customers.csv", "alias": "c" },
+  "joins": [
+    {
+      "join_type": "LEFT",
+      "file_name": "ventures.csv",
+      "alias": "v",
+      "conditions": [
+        {
+          "left": "c.effective_venture_id",
+          "operator": "==",
+          "right": "v.id",
+          "right_type": "column"
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### 2.3.6 Derivations
+
+Sequential list evaluated **after** joins. A variable created at step *N* is available at step *N+1*.
 
 | Field | Required | Description |
 |---|---|---|
@@ -271,7 +577,9 @@ Sequential list. A variable created at step *N* is available at step *N+1*.
 
 **Reference in mappings:** `deriv.{variable_name}` (e.g., `deriv.formatted_phone`).
 
-#### 2.3.6 Mappings
+**Vs pre-join keys:** Post-join derivations may use all joined aliases and `deriv.*`. They must **not** be used as join ON keys (joins already completed). For CASE-like keys before merge, use §2.3.5.
+
+#### 2.3.7 Mappings
 
 Each mapping produces one target column in the output CSV.
 
@@ -290,15 +598,16 @@ Each mapping produces one target column in the output CSV.
 | `DERIVED` | Derivation reference, e.g. `deriv.formatted_phone`. |
 | `EXPRESSION` | Pandas expression, e.g. `gam.country_code.fillna('USA')`. |
 
-#### 2.3.7 Direct Mapping Only (No Transformation)
+#### 2.3.8 Direct Mapping Only (No Transformation)
 
-When there is **no transformation** — only column selection, optional rename, and type cast — the config uses this minimal shape. See **`sampleConfig.json`**.
+When there is **no transformation** — only column selection, optional rename, and type cast — the config uses this minimal shape. See **`sampleConfig.json`** blueprints `bp_direct_one_source_one_target` and `bp_direct_two_sources_one_target` (Appendix A.1 / A.2).
 
 **Rules for direct-only configs:**
 
 | Section | Value |
 |---|---|
 | `pre_filters` | `[]` (empty) |
+| `pre_join_derivations` | `[]` (empty) or omit |
 | `derivations` | `[]` (empty) |
 | `post_filters` | `[]` (empty) |
 | `mappings[].source_type` | Always `DIRECT` |
@@ -315,6 +624,7 @@ When there is **no transformation** — only column selection, optional rename, 
     "joins": []
   },
   "pre_filters": [],
+  "pre_join_derivations": [],
   "derivations": [],
   "post_filters": [],
   "target": { "file_name": "employees_export.csv" },
@@ -348,6 +658,7 @@ Same as pattern 1, plus a `joins` entry. Mappings pull columns from both aliases
     ]
   },
   "pre_filters": [],
+  "pre_join_derivations": [],
   "derivations": [],
   "post_filters": [],
   "target": { "file_name": "employees_with_department.csv" },
@@ -360,7 +671,7 @@ Same as pattern 1, plus a `joins` entry. Mappings pull columns from both aliases
 
 Upload: `employees.csv` + `departments.csv` → Output: `employees_with_department.csv`
 
-> When transforms are needed later, add `pre_filters`, `derivations` (`REGEXP_REPLACE`, `CASE`, `EXPRESSION`), or `mappings` with `source_type: DERIVED` / `EXPRESSION` — the same blueprint structure applies.
+> When transforms are needed, see the same file's `bp_advanced_multi_source_transforms` (Appendix A.3) for `pre_filters`, `pre_join_derivations`, `derivations`, mixed mappings, and `post_filters` — the blueprint structure is shared.
 
 ---
 
@@ -372,6 +683,8 @@ Config uses **dot notation** for readability. The engine stores columns using **
 |---|---|---|
 | Config reference | `{alias}.{column}` | `cm.status`, `til.unit_price` |
 | Physical DataFrame column | `{alias}__{column}` | `cm__status`, `til__unit_price` |
+| Pre-join key config reference | `{root_alias}.{variable_name}` | `c.effective_venture_id` |
+| Physical pre-join key column | `{root_alias}__{variable_name}` | `c__effective_venture_id` |
 | Derivation config reference | `deriv.{variable_name}` | `deriv.formatted_phone` |
 | Physical derivation column | `deriv__{variable_name}` | `deriv__formatted_phone` |
 | Target output column | `{target_column}` as declared | `company_name`, `tax_amount` |
@@ -381,8 +694,10 @@ Config uses **dot notation** for readability. The engine stores columns using **
 1. On read, prefix every source column with `{alias}__`.
 2. After each join, prefix join-table columns with the join `alias`.
 3. All expression translation replaces `alias.column` → `` `alias__column` `` before evaluation.
-4. Target mappings produce a **new** DataFrame with only `target_column` names (no alias prefix).
-5. Aliases must be unique within a blueprint. Duplicate aliases fail config validation.
+4. Pre-join derivations (§2.3.5) materialize as `{root_alias}__{variable_name}` on the root frame **before** joins; join ON may reference them like any other root column.
+5. Post-join derivations (§2.3.6) materialize as `deriv__{variable_name}` and are referenced as `deriv.{variable_name}` in mappings.
+6. Target mappings produce a **new** DataFrame with only `target_column` names (no alias prefix).
+7. Aliases must be unique within a blueprint. Duplicate aliases fail config validation.
 
 ---
 
@@ -512,13 +827,14 @@ data/
 For every blueprint, execute **sequentially** in this exact order:
 
 ```
-[Validate Config & Pre-Flight] → [Extract Root] → [Root Pre-Filters] → [Sequential Joins (if any)]
+[Validate Config & Pre-Flight] → [Extract Root] → [Root Pre-Filters]
+  → [Pre-Join Derivations] → [Sequential Joins (if any)]
   → [Derivations] → [Mappings & Casts] → [Post-Filters] → [Target Verification] → [Load]
 ```
 
 Each join step: read join file → prefix columns → **join pre-filters** (optional) → merge.
 
-Each blueprint runs this flow independently. When `sources.joins` is empty, the **Sequential Joins** step is skipped.
+Each blueprint runs this flow independently. When `sources.joins` is empty, the **Sequential Joins** step is skipped. When `pre_join_derivations` is empty, that step is a no-op.
 
 When a config defines multiple blueprints, repeat the full flow per blueprint (in `sequence_order`). Source files may be reused across blueprints; each blueprint writes to its own target file.
 
@@ -526,7 +842,7 @@ When a config defines multiple blueprints, repeat the full flow per blueprint (i
 
 | Gate | When | Checks |
 |---|---|---|
-| **G0 — Config schema** | Before any blueprint | JSON Schema, required fields, unique aliases, valid operators, mapping completeness. |
+| **G0 — Config schema** | Before any blueprint | JSON Schema, required fields, unique aliases, valid operators, mapping completeness, pre-join key name collisions. |
 | **G1 — Pre-flight I/O** | Before each blueprint extract | Source files exist, within `max_file_size_mb`, readable. Target file absent or empty. |
 | **G2 — Post-extract** | After root read | Root file not empty unless blueprint explicitly allows (future flag). Log row count. |
 | **G3 — Post-transform** | After derivations/mappings | No silent all-null columns for non-nullable mappings. |
@@ -541,16 +857,17 @@ Any gate failure **aborts the entire run** immediately. Subsequent blueprints do
 |---|---|
 | **1. Extract Root** | Read root file with connection `file_options`. Prefix columns as `{alias}__{column}`. |
 | **2. Root Pre-Filters** | Apply `pre_filters` on the root DataFrame. Abort on evaluation error. |
-| **3. Sequential Joins** | If `joins` is non-empty: load each join file, prefix columns, apply optional `joins[].pre_filters`, then merge using `join_type` and conditions. If empty: skip. |
-| **4. Derivations** | Evaluate each derivation in order. Store as `deriv__{variable_name}`. |
-| **5. Mappings & Casts** | Build target DataFrame. Apply defaults, evaluate expressions, cast types. Abort on cast failure. |
-| **6. Post-Filters** | Apply post-mapping filters. |
-| **7. Load** | Atomic write to target path (temp file → rename). |
+| **3. Pre-Join Derivations** | Evaluate `pre_join_derivations` in order. Store each as `{root_alias}__{variable_name}`. Abort on evaluation error. Skip when `[]`. |
+| **4. Sequential Joins** | If `joins` is non-empty: load each join file, prefix columns, apply optional `joins[].pre_filters`, then merge using `join_type` and **merge-key** equality conditions; apply remaining ON items as **post-merge filters** (§2.3.2). Left side may reference pre-join key columns. If empty: skip. |
+| **5. Derivations** | Evaluate each post-join derivation in order. Store as `deriv__{variable_name}`. |
+| **6. Mappings & Casts** | Build target DataFrame. Apply defaults, evaluate expressions, cast types. Abort on cast failure. |
+| **7. Post-Filters** | Apply `post_filters` on the **target** DataFrame. Predicates/groups and expression forms both supported; column refs are unqualified target names (§2.3.4). |
+| **8. Load** | Atomic write to target path (temp file → rename). |
 
 ### 4.3 Multi-Blueprint Execution
 
 - Process all blueprints in ascending `sequence_order` (API and CLI).
-- Each blueprint is an **independent pipeline**: own filters, derivations, mappings, and **one** target CSV.
+- Each blueprint is an **independent pipeline**: own filters, pre-join keys, joins, derivations, mappings, and **one** target CSV.
 - **Same source, multiple targets (use case D):** two or more blueprints may use the identical `root_table.file_name` (and identical joins). Each blueprint re-reads the source and applies its own transform logic. Outputs differ by design — e.g. blueprint 1 selects summary columns, blueprint 2 selects line-detail columns.
 - Source files shared across blueprints are uploaded once; each blueprint reads from the same workspace input path on its own run.
 - **Fail-first:** any blueprint failure aborts all remaining blueprints.
@@ -753,28 +1070,28 @@ Same request format as `/transform`. Runs G0 + G1 only.
 
 ### 8.5 Example Requests (curl)
 
-All examples use **`sampleConfig.json`**.
+All examples use **`sampleConfig.json`**. Upload filenames must match config `file_name` values (see Appendix A — Required upload set).
 
-**Blueprint 1 only — direct mapping, 1 source → 1 target:**
-
-Submit a config containing only `bp_direct_one_source_one_target`, or the full sample (ZIP response when 2 blueprints).
-
-```bash
-curl -X POST http://localhost:8001/api/v1/transform \
-  -F "config=@sampleConfig.json;type=application/json" \
-  -F "files=@employees.csv" \
-  -F "files=@departments.csv" \
-  -o direct_mapping_outputs.zip
-```
-
-**Full sample config — both blueprints (2 targets, direct mapping only):**
+**Full sample — five blueprints → ZIP:**
 
 | Blueprint | Sources | Output |
 |---|---|---|
 | `bp_direct_one_source_one_target` | `employees.csv` | `employees_export.csv` |
 | `bp_direct_two_sources_one_target` | `employees.csv` + `departments.csv` | `employees_with_department.csv` |
+| `bp_advanced_multi_source_transforms` | `employees.csv` + `departments.csv` + `locations.csv` | `employees_enriched.csv` |
+| `bp_split_employees_active` | `employees.csv` | `employees_active.csv` |
+| `bp_split_employees_directory` | `employees.csv` | `employees_directory.csv` |
 
-Upload `employees.csv` and `departments.csv`. Response: ZIP with both target files.
+```bash
+curl -X POST http://localhost:8001/api/v1/transform \
+  -F "config=@sampleConfig.json;type=application/json" \
+  -F "files=@data/input/employees.csv" \
+  -F "files=@data/input/departments.csv" \
+  -F "files=@data/input/locations.csv" \
+  -o sample_outputs.zip
+```
+
+Upload the three files above. Response: ZIP with five target CSVs. For a single-blueprint run, submit a config that contains only that blueprint (returns one CSV when `blueprints.length == 1`).
 
 ### 8.6 Running the API Server
 
@@ -1018,7 +1335,7 @@ python -m csv_data_transformer validate --config ./sampleConfig.json
 | Unit | Factories, column-name translation, operator dispatch, CASE/REGEXP_REPLACE compilation, cast logic, validator rules. |
 | Integration | End-to-end blueprint runs against fixture CSVs in `tests/fixtures/`. |
 | API | `httpx` tests for `/transform`, `/validate`, `/health` — single output, multi-output ZIP, single-file and multi-file join paths. |
-| Regression | Both sample blueprints from `sampleConfig.json` produce expected output snapshots. |
+| Regression | All `sampleConfig.json` blueprints produce expected output snapshots under [`data/expected/`](../data/expected/). |
 | Pre-flight | Missing file uploads, file-size-limit, and validation error responses. |
 
 ### 11.1 E2E Golden-File Regression
@@ -1041,12 +1358,17 @@ Self-contained fixtures under `tests/fixtures/e2e/` drive end-to-end regression 
 
 **Fixture scenario**
 
-The E2E config defines two direct-mapping blueprints:
+The E2E config mirrors the Option A [`sampleConfig.json`](../sampleConfig.json) catalog (five blueprints). Authoritative row-filter notes: [`data/expected/README.md`](../data/expected/README.md).
 
 | Blueprint | Sources | Expected output |
 |---|---|---|
 | `bp_direct_one_source_one_target` | `employees.csv` | `employees_export.csv` |
-| `bp_direct_two_sources_one_target` | `employees.csv` + `departments.csv` (LEFT join) | `employees_with_department.csv` |
+| `bp_direct_two_sources_one_target` | `employees.csv` + `departments.csv` | `employees_with_department.csv` |
+| `bp_advanced_multi_source_transforms` | `employees.csv` + `departments.csv` + `locations.csv` | `employees_enriched.csv` |
+| `bp_split_employees_active` | `employees.csv` | `employees_active.csv` |
+| `bp_split_employees_directory` | `employees.csv` | `employees_directory.csv` |
+
+Upload set for the fixture: `employees.csv`, `departments.csv`, `locations.csv`. API path returns a ZIP of all five targets.
 
 ---
 
@@ -1156,38 +1478,180 @@ Mark each step `[x]` when complete.
 - [x] **8.3** Add regression tests for orchestrator, CLI, and API paths comparing generated vs expected CSVs.
 - [x] **8.4** Document golden-file testing rules in §11.1.
 
+### Phase 9 — Comprehensive sample, nested join ON, and pre-join keys
+
+Stakeholder-driven follow-on. Decisions locked 2026-07-16:
+
+| Decision | Choice |
+|---|---|
+| Sample strategy | **Option A** — [`sampleConfig.json`](../sampleConfig.json) is the multi-blueprint catalog (direct + advanced + source-split shipped) |
+| Runnable | Yes — real fixture CSVs; fine-tune engine as needed |
+| Nested join ON | Document **explicitly**: merge keys (`col == col`) vs post-merge filter predicates/groups |
+| Pre-join keys | **Official** — `pre_join_derivations[]` (Config UI export confirmed; schema + runtime accept) |
+| Post-filters | Demonstrate **both** nested predicate/group form **and** expression form (unqualified target columns) |
+| Delivery bar | Spec → schema/models → engine → sample → fixtures → CLI/API validate/run → golden e2e; SOLID, fail-first, no invented JSON |
+
+**Pipeline order (target for Phase 9 — update §4 when implementing):**
+
+```
+pre_filters → pre_join_derivations → joins (per join: read → join pre_filters → merge) → derivations → mappings → post_filters → write
+```
+
+#### 9.A — Spec & contract
+
+- [x] **9.1** Update §2.3 / §4 pipeline: add blueprint field `pre_join_derivations[]` (derivation-shaped: `EXPRESSION` / `REGEXP_REPLACE` / `CASE`); runs after root `pre_filters`, before sequential joins; outputs materialize as upstream `{alias}.{variable_name}` (physical `{alias}__{variable_name}`) for join ON — **not** `deriv.*` and **not** inside `joins[].conditions`.
+- [x] **9.2** Document nested join ON explicitly in §2.3.2: top-level `conditions[]` AND-combined; nested `{ "logic": "AND"|"OR", "conditions": [...] }`; engine extracts equality `right_type: column` merge keys; remaining predicates/groups apply as **post-merge filters** (note LEFT/RIGHT/OUTER semantics impact).
+- [x] **9.3** Document that join ON does **not** accept `{ "type": "expression" }` or SQL CASE/COALESCE on either side — use `pre_join_derivations` for CASE-like keys.
+- [x] **9.4** Clarify post-filters: both predicate/group (unqualified target columns) and expression form are supported end-to-end; expression `value` uses bare target names after mappings.
+- [x] **9.5** Rewrite Appendix A as a blueprint catalog (direct + advanced). Update [`docs/CONFIG_TEMPLATE.md`](CONFIG_TEMPLATE.md) pointers and version notes.
+
+#### 9.B — Schema, models, validation
+
+- [x] **9.6** Extend `schema/config.schema.json`: allow `pre_join_derivations` on blueprint (`additionalProperties: false` remains; field explicitly listed); reuse derivation `$defs`.
+- [x] **9.7** Extend Pydantic config models + G0: unique `variable_name` within blueprint pre-join list; references in join ON must resolve to root/upstream or pre-join outputs; reject expression nodes on `joins[].conditions`; **post_filters** predicates/groups validate against **unqualified** `mappings[].target_column` names (not source aliases) per §2.3.4.
+- [x] **9.8** Unit tests: valid/invalid `pre_join_derivations`, nested join condition trees, post-filter predicate vs expression on target columns (bare names; reject `alias.column` / `deriv.*` in post-filters).
+
+#### 9.C — Engine runtime
+
+- [x] **9.9** Implement evaluation of `pre_join_derivations` in `BlueprintRunner` after root pre-filters and before the join loop (reuse derivation evaluation paths; correct physical naming / alias scope).
+- [x] **9.10** Verify / harden join path: merge-key extraction + post-merge condition evaluation for nested AND/OR, `LIKE` / `NOT_LIKE` / `IN` / null operators; fail-first with actionable `ErrorDetail`.
+- [x] **9.11** Confirm join-scoped `pre_filters` and root nested pre-filter groups still behave correctly with pre-join keys present.
+- [x] **9.12** Engine unit + integration tests for pre-join key → simple equality ON; nested ON post-merge filters; CASE/`LIKE` in pre-join and post-join derivations.
+
+#### 9.D — Expand `sampleConfig.json` (Option A, runnable)
+
+Keep existing direct blueprints; add blueprints that together cover:
+
+| Blueprint theme | `blueprint_id` (Appendix A) | Must demonstrate |
+|---|---|---|
+| Keep direct 1→1 | `bp_direct_one_source_one_target` | Use case A — direct only |
+| Keep direct 2→1 | `bp_direct_two_sources_one_target` | Use case B minimal — simple LEFT ON |
+| Advanced multi-source → 1 target | `bp_advanced_multi_source_transforms` | Nested join ON; root + join `pre_filters`; `pre_join_derivations`; post-join `derivations`; mixed mappings; post-filters **group** + **expression** |
+| Source split (use case D) | `bp_split_employees_active`, `bp_split_employees_directory` | Same root file, 2 blueprints, different filters/mappings/targets |
+| Multi-output different sources (use case C) | Catalog of independent blueprints | Distinct roots across blueprints as needed |
+
+- [x] **9.13** Author expanded [`sampleConfig.json`](../sampleConfig.json) per table above; comments on each blueprint stating intent.
+- [x] **9.14** Add/update input CSVs under `data/input/` (and/or dedicated sample dirs) so every blueprint is runnable; document required upload set.
+- [x] **9.15** Align `samples/manual_advanced` with new contract where useful (nested ON and/or pre-join key), or leave as secondary example and point primary contract at `sampleConfig.json`.
+
+#### 9.E — Golden files & e2e
+
+- [x] **9.16** Produce expected output CSVs for every new sample blueprint; document row-filter expectations.
+- [x] **9.17** CLI: `validate` + `run` against expanded sample; API multipart path returns ZIP when 2+ blueprints.
+- [x] **9.18** Extend `tests/fixtures/e2e/` (or sample-driven golden tests) for new blueprints; orchestrator + CLI + API regression.
+- [x] **9.19** Update README / CONFIG_TEMPLATE / Appendix A so “primary sample” language matches Option A (direct + advanced in one file).
+
+#### 9.F — Done criteria
+
+- [x] **9.20** Stakeholder CASE-like join (null/zero → default key) runs via `pre_join_derivations` + simple ON — no CASE-on-ON JSON.
+- [x] **9.21** Config UI provisional export field name confirmed as official (`pre_join_derivations`); parent §10.2 items 1–5 in [`config_ui/REQUIREMENTS.md`](../config_ui/REQUIREMENTS.md) marked resolved or superseded by this phase.
+- [x] **9.22** SOLID / fail-first review: no silent filter drops without logs; no schema drift between sample, schema, and G0.
+
 ---
 
-## Appendix A — `sampleConfig.json` Reference
+## Appendix A — `sampleConfig.json` Blueprint Catalog
 
-The single sample config documents **direct mapping only** — no filters, derivations, or expressions.
+**Primary sample (Option A):** one file — [`sampleConfig.json`](../sampleConfig.json) — holds **five shipped blueprints** covering use cases **A–D** (direct mapping, advanced multi-source transforms, and source split). This is the UI/engine contract. Field rules: §2.3. Pipeline order: §4. Secondary sales-domain fixture: [`samples/manual_advanced/`](../samples/manual_advanced/README.md).
 
-### Blueprint 1: `bp_direct_one_source_one_target`
+| Status | Meaning |
+|---|---|
+| **Shipped** | Present in [`sampleConfig.json`](../sampleConfig.json); runnable against `data/input/`; goldens in `data/expected/` |
+
+Related artifacts:
+
+| Artifact | Role |
+|---|---|
+| [`sampleConfig.json`](../sampleConfig.json) | Primary sample — direct + advanced + source-split blueprints |
+| [`schema/config.schema.json`](../schema/config.schema.json) | Structural validity (G0) |
+| [`docs/CONFIG_TEMPLATE.md`](CONFIG_TEMPLATE.md) | Field-level authoring reference |
+| [`data/input/`](../data/input/README.md) | Sample CSVs + **required upload set** |
+| [`data/expected/`](../data/expected/README.md) | Golden outputs + **row-filter expectations** (Phase 9.16) |
+| [`samples/manual_advanced/`](../samples/manual_advanced/README.md) | Secondary runnable advanced fixture (not the primary contract) |
+
+---
+
+### Required upload set
+
+Full [`sampleConfig.json`](../sampleConfig.json) (all five blueprints) needs these files under `data/input/` (API: same filenames in the multipart `files` field):
+
+| Filename | Role | Blueprints |
+|---|---|---|
+| `employees.csv` | Root employees (`emp`) | A.1–A.5 |
+| `departments.csv` | Department lookup (`dept`) | A.2, A.3 |
+| `locations.csv` | Site lookup (`loc`) | A.3 |
+
+See [`data/input/README.md`](../data/input/README.md) for column schemas, per-blueprint subsets, and expected row counts. Cell-level goldens and filter narratives: [`data/expected/README.md`](../data/expected/README.md).
+
+### Catalog overview
+
+| `sequence_order` | `blueprint_id` | Use case | Status | Intent |
+|---|---|---|---|---|
+| 1 | `bp_direct_one_source_one_target` | **A** | Shipped | 1 source → 1 target, DIRECT only |
+| 2 | `bp_direct_two_sources_one_target` | **B** (minimal) | Shipped | 2 sources, simple LEFT ON, DIRECT only |
+| 3 | `bp_advanced_multi_source_transforms` | **B** (full) | Shipped | Kitchen-sink joins / filters / pre-join keys / derivations / post-filters |
+| 4 | `bp_split_employees_active` | **D** | Shipped | Same root as #5; active-row slice |
+| 5 | `bp_split_employees_directory` | **D** | Shipped | Same root as #4; different columns / target |
+
+Use case **C** (multi-output, different sources) is satisfied by independent blueprints with distinct root/join sets (e.g. #1 + #3). API returns a **ZIP** when `blueprints.length ≥ 2`.
+
+---
+
+### A.1 — `bp_direct_one_source_one_target` (shipped)
 
 | Aspect | Value |
 |---|---|
-| Pattern | **1 source → 1 target** |
-| Source | `employees.csv` (alias `emp`) |
+| Pattern | **1 source → 1 target** (use case A) |
+| Root | `employees.csv` (alias `emp`) |
 | Joins | None (`joins: []`) |
-| Transforms | None — all mappings `source_type: DIRECT` |
+| `pre_filters` / `pre_join_derivations` / `derivations` / `post_filters` | `[]` |
+| Mappings | All `source_type: DIRECT` |
 | Target | `employees_export.csv` |
 | Upload | `employees.csv` |
 
-### Blueprint 2: `bp_direct_two_sources_one_target`
+### A.2 — `bp_direct_two_sources_one_target` (shipped)
 
 | Aspect | Value |
 |---|---|
-| Pattern | **2 sources → 1 target** |
+| Pattern | **2 sources → 1 target** (use case B minimal) |
 | Root | `employees.csv` (alias `emp`) |
-| Join | LEFT `departments.csv` (`dept`) on `emp.department_id = dept.id` |
-| Transforms | None — all mappings `source_type: DIRECT` |
+| Join | LEFT `departments.csv` (`dept`) on `emp.department_id == dept.id` (merge key only) |
+| Transforms | None — all mappings `DIRECT` |
 | Target | `employees_with_department.csv` |
 | Upload | `employees.csv` + `departments.csv` |
 
-### Minimal direct-mapping checklist
+### A.3 — `bp_advanced_multi_source_transforms` (shipped)
+
+Kitchen-sink blueprint. Demonstrates every contract area below.
+
+| Area | Must include |
+|---|---|
+| Sources | Root `employees.csv` (`emp`) + LEFT `departments.csv` (`dept`) + INNER `locations.csv` (`loc`) |
+| Root `pre_filters` | Predicate, nested AND/OR group, and/or expression (`alias.column`) |
+| Join `pre_filters` | Per-join alias scope |
+| `pre_join_derivations` | CASE (or EXPRESSION) null/zero → default key; sample row Dave `department_id=0` → `10`; ON uses `{root_alias}.{variable_name} == joined.col` only — **no** CASE-on-ON (§2.3.2 / §2.3.5) |
+| Join ON | ≥1 merge key + nested post-merge group (e.g. OR + `LIKE` / `IS_NOT_NULL`) per §2.3.2 |
+| `derivations` | `EXPRESSION`, `REGEXP_REPLACE`, `CASE` with nested `when` and `LIKE` / `NOT_LIKE` (or `IN`) |
+| `mappings` | `DIRECT`, `DERIVED`, `EXPRESSION` (+ `default_value` / nullable) |
+| `post_filters` | Nested predicate/group **and** expression on **bare target** columns (§2.3.4) |
+| Upload | `employees.csv` + `departments.csv` + `locations.csv` |
+| Target | `employees_enriched.csv` |
+
+### A.4 / A.5 — Source split (shipped)
+
+| `blueprint_id` | Intent | Upload | Target |
+|---|---|---|---|
+| `bp_split_employees_active` | Same root as A.5; keep active-equivalent rows (`department_id IN [10, 20]`); contact-oriented columns | `employees.csv` | `employees_active.csv` |
+| `bp_split_employees_directory` | Same root; directory column subset | `employees.csv` | `employees_directory.csv` |
+
+Proves use case **D**: one upload set, two independent pipelines, two outputs in the ZIP.
+
+---
+
+### Direct-mapping checklist (A.1 / A.2)
 
 ```
 ✓ pre_filters: []
+✓ pre_join_derivations: [] (or omit)
 ✓ derivations: []
 ✓ post_filters: []
 ✓ mappings[].source_type: "DIRECT"
@@ -1195,7 +1659,17 @@ The single sample config documents **direct mapping only** — no filters, deriv
 ✓ cast_to + is_nullable on each mapping
 ```
 
-Advanced patterns (filters, derivations, expressions, source split) use the same blueprint structure — add sections as needed.
+### Advanced checklist (A.3+)
+
+```
+✓ Nested join ON documented as merge key + post-merge filter (§2.3.2)
+✓ No expression / CASE / COALESCE on joins[].conditions (§2.3.2 Unsupported)
+✓ pre_join_derivations before joins; outputs as {root_alias}.{name} (§2.3.5)
+✓ post_filters use unqualified target columns — predicate/group and expression (§2.3.4)
+✓ comment on each blueprint stating intent
+```
+
+Secondary advanced fixture: [`samples/manual_advanced/config.json`](../samples/manual_advanced/config.json) — sales-domain joins, null/default demos, plus Phase 9 pre-join key + nested ON; **primary** contract remains [`sampleConfig.json`](../sampleConfig.json) A.3+.
 
 ---
 
@@ -1208,7 +1682,10 @@ Advanced patterns (filters, derivations, expressions, source split) use the same
 | Output set | All target CSVs produced by the blueprints in one config/run. |
 | Connection | Named storage location with format-specific `file_options`. |
 | Fail-first | Abort the entire run on the first validation or transformation error. |
-| Derivation | Sequential intermediate column in the `deriv` namespace. |
+| Pre-join derivation | Computed column on the root frame (`{root_alias}.{variable_name}`) before joins; used as a merge-safe join key. Not in the `deriv` namespace. |
+| Merge key | Join ON predicate `col == col` (`right_type: column`) used by `pandas.merge`. At least one required per join. |
+| Post-merge filter | Join ON predicate/group that is not a pure merge key; evaluated after merge and drops non-matching rows (can affect LEFT/RIGHT/OUTER semantics). |
+| Derivation | Sequential intermediate column in the `deriv` namespace, evaluated after joins. |
 | Physical column name | Internal name `{alias}__{column}` used in the working DataFrame. |
 | Working DataFrame | In-memory DataFrame after joins and derivations, before target mapping. |
 | Workspace | Ephemeral temp directory created per API request for input/output files. |

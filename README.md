@@ -2,6 +2,8 @@
 
 Configuration-driven, API-first CSV ETL engine. Upload a JSON config and source CSV files; receive one or more transformed CSV outputs.
 
+**Primary sample (Option A):** [`sampleConfig.json`](sampleConfig.json) — five blueprints in one file (direct + advanced + source-split). Catalog: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) Appendix A. Inputs: [`data/input/`](data/input/README.md). Goldens: [`data/expected/`](data/expected/README.md).
+
 ## Features
 
 - JSON-driven blueprints with direct mapping, joins, filters, derivations, and expressions
@@ -61,13 +63,14 @@ curl http://localhost:8001/api/v1/health
 
 ### Transform (multipart upload)
 
-Full `sampleConfig.json` with both blueprints — upload `employees.csv` and `departments.csv`:
+Full `sampleConfig.json` (five blueprints) — upload `employees.csv`, `departments.csv`, and `locations.csv`:
 
 ```bash
 curl -X POST http://localhost:8001/api/v1/transform \
   -F "config=@sampleConfig.json;type=application/json" \
   -F "files=@data/input/employees.csv" \
   -F "files=@data/input/departments.csv" \
+  -F "files=@data/input/locations.csv" \
   -o transformed_outputs.zip
 ```
 
@@ -79,12 +82,13 @@ Single-blueprint configs return one CSV (`Content-Type: text/csv`). Multi-bluepr
 curl -X POST http://localhost:8001/api/v1/validate \
   -F "config=@sampleConfig.json;type=application/json" \
   -F "files=@data/input/employees.csv" \
-  -F "files=@data/input/departments.csv"
+  -F "files=@data/input/departments.csv" \
+  -F "files=@data/input/locations.csv"
 ```
 
 ## Configuration
 
-See `sampleConfig.json` for the reference direct-mapping config and [`docs/CONFIG_TEMPLATE.md`](docs/CONFIG_TEMPLATE.md) for the full annotated config template (all scenarios).
+See [`sampleConfig.json`](sampleConfig.json) for the **primary Option A sample** (direct + advanced + source-split in one file) and [`docs/CONFIG_TEMPLATE.md`](docs/CONFIG_TEMPLATE.md) for the annotated field template. Upload subsets: [`data/input/README.md`](data/input/README.md). Expected outputs: [`data/expected/README.md`](data/expected/README.md).
 
 ### Top-level structure
 
@@ -102,7 +106,7 @@ Each blueprint defines:
 - `sources` — root CSV + optional joins
 - `mappings` — target column definitions
 - `target` — single output CSV filename
-- Optional `pre_filters`, `derivations`, `post_filters`
+- Optional `pre_filters`, `pre_join_derivations`, `derivations`, `post_filters`
 
 Column references use dot notation in config (`emp.first_name`) and double-underscore physical names in the engine (`emp__first_name`).
 
@@ -111,17 +115,26 @@ Column references use dot notation in config (`emp.first_name`) and double-under
 | Blueprint ID | Sources | Output |
 |---|---|---|
 | `bp_direct_one_source_one_target` | `employees.csv` | `employees_export.csv` |
-| `bp_direct_two_sources_one_target` | `employees.csv` + `departments.csv` (LEFT join) | `employees_with_department.csv` |
+| `bp_direct_two_sources_one_target` | `employees.csv` + `departments.csv` (LEFT) | `employees_with_department.csv` |
+| `bp_advanced_multi_source_transforms` | `employees.csv` + `departments.csv` + `locations.csv` | `employees_enriched.csv` |
+| `bp_split_employees_active` | `employees.csv` | `employees_active.csv` |
+| `bp_split_employees_directory` | `employees.csv` | `employees_directory.csv` |
+
+**Full-sample upload set:** `employees.csv`, `departments.csv`, `locations.csv`.
+
+Expected outputs (row-filter notes): [`data/expected/`](data/expected/README.md).
 
 ### Advanced manual test sample
 
-For joins, CASE, REGEXP_REPLACE, filters, null defaults, and ignored source columns, see [`samples/manual_advanced/`](samples/manual_advanced/README.md).
+Secondary fixture (not the primary contract): [`samples/manual_advanced/`](samples/manual_advanced/README.md).
 
 ## Project Layout
 
 ```
 docs/             # REQUIREMENTS.md, AI coding guidelines, extensibility notes
                   # ASYNC_JOB_QUEUE_BRAINSTORM.md — async queue & live progress (design)
+data/input/       # Primary sample source CSVs (+ README upload set)
+data/expected/    # Primary sample golden outputs (+ row-filter notes)
 config_ui/        # Config generator UI (separate sub-project; see config_ui/REQUIREMENTS.md)
 csv_data_transformer/
 ├── api/          # FastAPI routes, schemas, workspace
@@ -141,13 +154,13 @@ py -3.12 -m pytest tests -v
 
 ### E2E golden-file regression
 
-Fixtures live under `tests/fixtures/e2e/`:
+Fixtures live under `tests/fixtures/e2e/` (mirrors the five-blueprint Option A sample):
 
 | Path | Purpose |
 |---|---|
-| `input/` | Source CSV files |
-| `config.json` | Two-blueprint direct-mapping config |
-| `expected/` | Golden output CSVs |
+| `input/` | `employees.csv`, `departments.csv`, `locations.csv` |
+| `config.json` | Full catalog blueprints (direct + advanced + split) |
+| `expected/` | Golden output CSVs (5 targets) |
 
 Regression tests in `tests/integration/test_e2e_regression.py` run the fixture through the orchestrator, CLI, and API, then compare each generated CSV to the matching file in `expected/`.
 

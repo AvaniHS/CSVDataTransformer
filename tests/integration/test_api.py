@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_CONFIG = PROJECT_ROOT / "sampleConfig.json"
 EMPLOYEES_CSV = PROJECT_ROOT / "data" / "input" / "employees.csv"
 DEPARTMENTS_CSV = PROJECT_ROOT / "data" / "input" / "departments.csv"
+LOCATIONS_CSV = PROJECT_ROOT / "data" / "input" / "locations.csv"
 
 
 @pytest.fixture
@@ -89,6 +92,7 @@ def test_validate_returns_metadata(client: TestClient) -> None:
 
 
 def test_transform_multi_blueprint_returns_zip(client: TestClient) -> None:
+    """Phase 9.17 — expanded sample (5 blueprints) returns ZIP with all targets."""
     config = json.loads(SAMPLE_CONFIG.read_text(encoding="utf-8"))
     response = client.post(
         "/api/v1/transform",
@@ -97,6 +101,7 @@ def test_transform_multi_blueprint_returns_zip(client: TestClient) -> None:
             source_files=[
                 ("employees.csv", EMPLOYEES_CSV),
                 ("departments.csv", DEPARTMENTS_CSV),
+                ("locations.csv", LOCATIONS_CSV),
             ],
         ),
     )
@@ -104,6 +109,14 @@ def test_transform_multi_blueprint_returns_zip(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
     assert response.content.startswith(b"PK")
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert set(archive.namelist()) == {
+            "employees_export.csv",
+            "employees_with_department.csv",
+            "employees_enriched.csv",
+            "employees_active.csv",
+            "employees_directory.csv",
+        }
 
 
 def test_invalid_config_returns_error_shape(client: TestClient) -> None:

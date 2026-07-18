@@ -1,12 +1,16 @@
-# Manual Advanced Test Sample
+# Manual Advanced Test Sample (secondary)
 
-Self-contained fixtures for **manual** end-to-end testing of joins, derivations, filters, and null/default handling.
+Self-contained fixtures for **manual** end-to-end testing of joins, null/default handling, and ignored source columns.
+
+**Primary Phase 9 / UI contract:** [`sampleConfig.json`](../../sampleConfig.json) — especially `bp_advanced_multi_source_transforms` (Appendix A.3). Use that file for nested ON, pre-join keys, mixed post-filters, and the Option A catalog.
+
+This sample remains useful for sales-domain demos that are **not** duplicated in the primary sample (unmapped columns, phone/email defaults, synthetic empty targets).
 
 ## Layout
 
 ```
 samples/manual_advanced/
-├── config.json              # Blueprint config
+├── config.json              # Blueprint config (Phase 9–aligned; secondary)
 ├── input/
 │   ├── sales_orders.csv     # Root source (extra columns intentionally not mapped)
 │   ├── products.csv         # LEFT join #1
@@ -20,18 +24,17 @@ samples/manual_advanced/
 
 | Feature | How it appears in this sample |
 |---|---|
-| **Two LEFT joins** | `products` on `product_sku`, `regions` on `region_code` |
-| **Ignored source columns** | `sales_rep_id`, `internal_margin_pct`, `raw_checksum`, `supplier_id`, `tax_rate`, `fiscal_zone_id`, etc. never mapped |
+| **`pre_join_derivations`** | CASE → `ord.effective_product_sku` (null → `UNKNOWN`; identity on sample rows) |
+| **Pre-join key on ON** | Products join: `ord.effective_product_sku == prod.product_sku` (no CASE-on-ON) |
+| **Nested ON post-merge** | Regions: merge key + OR (`region_name IS_NOT_NULL` **or** `region_code LIKE 'XX%'`) |
+| **Two LEFT joins** | `products` then `regions` |
+| **Ignored source columns** | `sales_rep_id`, `internal_margin_pct`, `raw_checksum`, `supplier_id`, `tax_rate`, etc. never mapped |
 | **Pre-filters** | Drops `CANCELLED` orders (1004) and `qty = 0` (1005) |
-| **EXPRESSION derivation** | `line_amount = qty * unit_price` |
-| **REGEXP_REPLACE** | `phone_digits` strips non-digits; `email_domain` strips local part |
-| **CASE derivation** | `status_tier`: ACTIVE→PREMIUM, PENDING→STANDARD, else OTHER |
-| **Post-filter (expression)** | `line_amount > 0` on mapped target columns |
-| **Null email + default** | Orders 1002, 1006 → `no-email@placeholder.com` |
-| **Empty phone + default** | Order 1003 → `0000000000` |
-| **Missing join (region)** | Order 1006 (`XX-INVALID`) → blank `region_name` |
-| **Hardcoded target column** | `data_source` = `MANUAL_TEST` (EXPRESSION literal) |
-| **Synthetic null column** | `future_expansion_field` — no source column; always empty |
+| **EXPRESSION / REGEXP / CASE** | `line_amount`, `phone_digits`, `status_tier`, `email_domain` |
+| **Post-filters (group + expression)** | `status_tier` PREMIUM\|STANDARD **and** `line_amount > 0` on bare target columns |
+| **Null email / empty phone + default** | Orders 1002/1006, 1003 |
+| **Missing join (region)** | Order 1006 (`XX-INVALID`) → blank `region_name`, kept via nested OR |
+| **Hardcoded / synthetic targets** | `data_source`, `future_expansion_field` |
 
 ## Input rows (6 orders)
 

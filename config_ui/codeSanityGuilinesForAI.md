@@ -51,7 +51,7 @@ config_ui/
 ```
 
 * **Monolithic files are prohibited** — no single 800-line `Wizard.tsx` or `routes.py`.
-* **Feature folders** map to wizard steps (`setup`, `upload`, `pre-filters`, `joins`, `derivations`, `post-filters`, `mappings`, `review`).
+* **Feature folders** map to wizard steps (`setup`, `upload`, `pre-filters`, `pre-join-keys`, `joins`, `derivations`, `mappings`, `post-filters`, `review`).
 * **Loose coupling:** FE talks to BE only via REST. BE does not serve transform/pandas logic to the browser.
 
 ### 1.2 Responsibility split
@@ -88,6 +88,8 @@ Follow [`REQUIREMENTS.md` §3.4](REQUIREMENTS.md). Engagement comes from **clari
 
 * **Progress:** completed steps show checkmarks; current step is highlighted with the single accent color.
 * **Context panel:** during filters, joins, derivations, and mappings, show `alias.column` and `deriv.*` names the user can reference.
+* **Searchable token lists (steps 51–52):** long scoped token sidebars / section pools must support filter-as-you-type (not a static scroll-only list). Prefer one shared component for Derivation + Pre-join key Advanced sidebars.
+* **Resizable shell panels (steps 53–55):** Blueprints sidebar (when expanded) and in-viewport step navigator widths are drag-resizable via a thin divider (↔ cursor), with min/max clamps and `sessionStorage` persistence. UI chrome only — not exported JSON.
 * **Inline validation:** field-level errors under inputs; step-level summary at top when Continue is blocked.
 * **Feedback:** toast or banner on upload success/failure, validate pass/fail, export complete.
 * **Schema preview:** tabular header + sample rows after source upload; header-only confirmation for targets.
@@ -190,7 +192,10 @@ Mirror parent engine API discipline ([`../docs/codeSanityGuilinesForAI.md` §7](
 | **No pandas in routes** | Routes parse HTTP, call services, return DTOs. |
 | **Optional parent package** | BE may `pip install -e` parent for shared G0 validator — but FE never does. |
 | **Schema is law** | Generated JSON must validate against `schema/config.schema.json`. |
-| **Engine order** | Emit pipeline arrays in engine order: mappings before `post_filters` in JSON even though wizard UX order is derive → post-filter → map. |
+| **Engine order** | Emit pipeline arrays in engine order: mappings before `post_filters` in JSON even though wizard UX order is Mapping → Post-filters (step 40). |
+| **Post-filter export** | Emit sample-shaped `post_filters` as expression objects with unqualified target names (step 42); do not require parent engine package changes for authoring. |
+| **Join ON** | Predicates + nested AND/OR groups only (steps 43–44, 48). Prefer merge-safe `upstream.col == joined.col`. No SQL CASE / expression on ON. CASE-like keys → **Pre-join keys** (steps 46–50, §5.3.4); Join null/zero mode removed in step 50. |
+| **Pre-join keys** | Separate wizard step before Joins; reuse derivation builder patterns; upstream scope only. Export official `pre_join_derivations[]` (steps 49 / 56, parent **9.21**) separate from `joins[].conditions` / `derivations[]`; omit when empty. Validates against parent `schema/config.schema.json`. |
 
 ### 4.3 Session & file handling
 
@@ -285,6 +290,7 @@ When G0 or build fails, BE should prefer `details` entries that FE can route:
 | `migration_id`, paths, blueprint count | Setup |
 | `connections`, file refs | Upload |
 | `pre_filters`, `joins[].pre_filters` | Pre-filters |
+| `pre_join_derivations[]` (official — parent §2.3.5 / Phase 9.21) | Pre-join keys |
 | `sources.joins` | Joins |
 | `derivations` | Derivations |
 | `post_filters` | Post-filters |

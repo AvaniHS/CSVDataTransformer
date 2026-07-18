@@ -15,7 +15,7 @@ from csv_data_transformer.config.models import (
     JoinConditionItem,
     Predicate,
 )
-from csv_data_transformer.engine.column_names import resolve_column_reference
+from csv_data_transformer.engine.column_names import resolve_column_reference, translate_expression
 from csv_data_transformer.engine.expression_safety import validate_expression_safety
 from csv_data_transformer.engine.operators import evaluate_series_predicate
 from csv_data_transformer.exceptions import ErrorDetail, TransformError
@@ -60,18 +60,41 @@ def evaluate_predicate_on_dataframe(df: pd.DataFrame, predicate: Predicate) -> p
     return evaluate_series_predicate(left, predicate.operator, right)
 
 
-def evaluate_condition_group(df: pd.DataFrame, group: ConditionGroup) -> pd.Series:
+def evaluate_condition_group(
+    df: pd.DataFrame,
+    group: ConditionGroup,
+    *,
+    phase: str = "predicates",
+) -> pd.Series:
     """Evaluate a nested AND/OR condition group."""
-    masks = [evaluate_join_condition_item(df, item) for item in group.conditions]
-    combiner = and_ if group.logic == "AND" else or_
-    return reduce(combiner, masks)
+    if not group.conditions:
+        raise TransformError(
+            message=f"Condition group ({group.logic}) must contain at least one condition",
+            gate="G2",
+            phase=phase,
+            details=[ErrorDetail(field="conditions", message="empty conditions array")],
+        )
+    masks = [
+        evaluate_join_condition_item(df, item, phase=phase) for item in group.conditions
+    ]
+    return _combine_boolean_masks(masks, group.logic)
 
 
-def evaluate_join_condition_item(df: pd.DataFrame, item: JoinConditionItem) -> pd.Series:
+def evaluate_join_condition_item(
+    df: pd.DataFrame,
+    item: JoinConditionItem,
+    *,
+    phase: str = "predicates",
+) -> pd.Series:
     """Evaluate a predicate or nested group."""
     if isinstance(item, Predicate):
-        return evaluate_predicate_on_dataframe(df, item)
-    return evaluate_condition_group(df, item)
+        try:
+            return evaluate_predicate_on_dataframe(df, item)
+        except TransformError as exc:
+            if exc.phase is None or exc.phase == "predicates":
+                exc.phase = phase
+            raise
+    return evaluate_condition_group(df, item, phase=phase)
 
 
 def evaluate_join_conditions(df: pd.DataFrame, conditions: list[JoinConditionItem]) -> pd.Series:
@@ -81,24 +104,47 @@ def evaluate_join_conditions(df: pd.DataFrame, conditions: list[JoinConditionIte
             message="Join conditions must not be empty",
             gate="G2",
             phase="joins",
+            details=[ErrorDetail(field="conditions", message="cannot be empty")],
         )
-    masks = [evaluate_join_condition_item(df, item) for item in conditions]
-    return reduce(and_, masks)
+    masks = [
+        evaluate_join_condition_item(df, item, phase="joins") for item in conditions
+    ]
+    return _combine_boolean_masks(masks, "AND")
+
+
+def _combine_boolean_masks(masks: list[pd.Series], logic: str) -> pd.Series:
+    """AND/OR combine masks; treat NA as False (fail-closed for filters/joins)."""
+    if not masks:
+        raise TransformError(
+            message="Cannot combine empty boolean mask list",
+            gate="G2",
+            phase="predicates",
+            details=[ErrorDetail(field="conditions", message="empty mask list")],
+        )
+    normalized = [mask.fillna(False).astype(bool) for mask in masks]
+    combiner = and_ if logic == "AND" else or_
+    return reduce(combiner, normalized)
 
 
 def evaluate_filter_item(df: pd.DataFrame, item: FilterItem) -> pd.Series:
     """Evaluate a filter predicate, group, or expression."""
     if isinstance(item, ExpressionFilter):
         validate_expression_safety(item.value)
+        # Pre/join filters author alias.column; post-filters use bare target names
+        # (translate leaves unqualified identifiers unchanged).
+        physical_value = translate_expression(item.value)
         try:
-            mask = df.eval(item.value, engine="python")
+            mask = df.eval(physical_value, engine="python")
         except Exception as exc:
             raise TransformError(
                 message=f"Filter expression evaluation failed: {exc}",
                 gate="G2",
                 phase="filters",
                 expression=item.value,
-                details=[ErrorDetail(field="expression", message=item.value)],
+                details=[
+                    ErrorDetail(field="expression", message=item.value),
+                    ErrorDetail(field="physical_expression", message=physical_value),
+                ],
             ) from exc
         if isinstance(mask, pd.DataFrame):
             raise TransformError(

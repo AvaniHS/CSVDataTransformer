@@ -63,6 +63,12 @@
           "items": { "$ref": "#/$defs/filterItem" },
           "default": []
         },
+        "pre_join_derivations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/derivation" },
+          "default": [],
+          "description": "Computed join keys on the root frame after pre_filters and before joins. Same shape as derivations; outputs materialize as {root_alias}.{variable_name}, not deriv.*"
+        },
         "derivations": {
           "type": "array",
           "items": { "$ref": "#/$defs/derivation" },

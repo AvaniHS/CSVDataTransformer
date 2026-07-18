@@ -1,337 +1,990 @@
 # Config UI — Requirements
 
-| Field | Value |
-|---|---|
-| Version | 0.1 |
-| Status | **Requirements captured** — implementation pending |
-| Parent engine | [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) v1.6 |
 
-## 1. Purpose
+| Field         | Value                                                  |
+| ------------- | ------------------------------------------------------ |
+| Version       | 0.9                                                    |
+| Status        | **Phase 1 complete** — engine Phase 9 alignment pending |
+| Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.7 (Phase 9 in progress) |
 
-A **wizard-style web UI** that lets users build valid CSV Data Transformer config JSON files by uploading source CSVs and empty target CSVs (headers only), configuring transforms through dropdowns and guided forms, then **previewing, validating, and downloading** the config.
-
-Generated output must conform to [`schema/config.schema.json`](../schema/config.schema.json) and pass **G0** validation.
-
-**v1 scope:** config authoring only. Running transforms from this UI is a **later stage**; architecture must still allow the FE to call the existing transform API when that is added.
 
 ---
 
-## 2. Alignment with engine use cases (§1.1)
+## 1. Purpose & scope
 
-The UI must support **all** primary engine scenarios:
+A **web UI** that lets users build valid CSV Data Transformer config JSON files by uploading source CSVs and target CSV templates, configuring transforms through **searchable dropdowns** and guided forms, then **previewing, validating, and downloading** the config.
 
-| Use case | UI meaning | Blueprints |
-|---|---|---|
-| **A** — Single-file transform | 1 source, 1 target | 1 |
-| **B** — Multi-file join | 2+ sources joined, 1 target | 1 |
-| **C** — Multiple outputs (different sources) | Each blueprint may use a **different source set** | 2+ (one per target) |
-| **D** — Single source split | **Same root CSV** across blueprints; different filters / derivations / mappings per target | 2+ (one per target) |
+- **Contract:** Exported JSON must match the **structure and reference style** of engine samples — primarily [`sampleConfig.json`](../sampleConfig.json), plus other engine samples when they demonstrate a feature (e.g. post-filter expression in `samples/manual_advanced`).
+- Generated output must also conform to [`schema/config.schema.json`](../schema/config.schema.json). Prefer **sample-shaped** JSON over inventing engine behavior the samples never show.
+- **Independence:** Config UI and the transformation engine deploy and evolve separately. Phase 1 UI work changes files **only under `config_ui/`**. Do not modify `csv_data_transformer/` (or parent tests) to “make the UI work.” Gaps vs the engine belong in §10 (transformer clarity), not silent engine patches.
+- The UI may use any internal UX or adapters needed; the **downloaded** `config.json` must look like sample-compatible engine JSON.
+- **Phase 1:** config authoring and export only. Architecture must allow a future **Run transform** action (Phase 2) that takes sources + config and calls an API — out of scope now.
+- The frontend must not embed engine/pandas logic. Validation and JSON assembly go through **backend APIs** (or a client-side adapter + G0 call).
 
-**Multiple targets** always means **multiple blueprints** (one target CSV per blueprint), matching engine use cases **C** and **D** (and A/B when M=1).
+---
 
-Users choose:
+## 2. Engine use cases
 
-- **Number of source files** (N)
-- **Number of target files** (M) → M blueprints
+The UI must support **all** primary engine scenarios ([parent §1.1](../docs/REQUIREMENTS.md)):
 
-Each target file is an **empty CSV with headers only** — headers define output column names.
+
+| Use case                                     | UI meaning                                                                                 | Blueprints |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------ | ---------- |
+| **A** — Single-file transform                | 1 source, 1 target                                                                         | 1          |
+| **B** — Multi-file join                      | 2+ sources joined, 1 target                                                                | 1          |
+| **C** — Multiple outputs (different sources) | Each blueprint may use a **different source set**                                          | 2+         |
+| **D** — Single source split                  | **Same root CSV** across blueprints; different filters / derivations / mappings per target | 2+         |
+
+
+**Rules:**
+
+- One target CSV = one blueprint. M targets → M blueprints.
+- Users upload **N source files** and define **M target outputs** (via blueprints).
+- Target templates are **headers only** — headers define `target_column` names. If a target CSV contains data rows, strip them and show a warning.
 
 ---
 
 ## 3. Architecture
 
-### 3.1 Loose coupling (required)
+### 3.1 Layers
 
-| Layer | Responsibility |
-|---|---|
-| **Frontend (FE)** | Wizard UX, CSV upload/parsing in browser, calls REST API, preview/download |
-| **Backend (BE)** | Config CRUD, schema validation (G0), JSON generation, optional future proxy to transform API |
 
-FE must not embed engine/pandas logic. All validation and JSON assembly exposed via **BE APIs**.
+| Layer        | Responsibility                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| **Frontend** | Workspace UX, in-browser CSV parsing, REST API calls, preview/download                           |
+| **Backend**  | Session/state, G0 validation, JSON generation via adapter, import/export, future transform proxy |
+| **Adapter**  | Compiles internal UI state → engine JSON on **Export Configuration** (not on every keystroke)    |
 
-### 3.2 v1 vs later
 
-| Phase | FE | BE |
-|---|---|---|
-| **v1** | Full wizard; preview/download config | Validate + build/export `config.json`; load/edit existing config |
-| **Later** | “Run transform” button | Proxy to `csv_data_transformer` `/api/v1/transform` |
+### 3.2 Core design rules
 
-### 3.3 Recommended stack
 
-| Layer | Recommendation | Rationale |
-|---|---|---|
-| BE | **FastAPI** (separate app under `config_ui/backend/`) | Matches parent API patterns; OpenAPI for FE |
-| FE | **React + Vite** (under `config_ui/frontend/`) | Multi-step wizard, rich dropdowns, loose coupling |
-| Shared validation | `jsonschema` + reuse parent `schema/config.schema.json` | Same G0 rules as engine |
+| Rule                         | Detail                                                                                                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Plugin connections**       | Connection UI is isolated. Phase 1: `LOCAL_FILE_DIRECTORY` only (browser CSV upload → header parse). Future DB connection forms must not require rework of mapping, join, or derivation components. |
+| **UI-centric state**         | Internal workspace model (React Context or equivalent). Modals receive **scoped schema pools** as props — never hard-coded global file lists.                                                       |
+| **Dense tabular mapping**    | **No** node/canvas graph. Spreadsheet-style mapping grid with sticky header, compact rows, Tab/arrow keyboard navigation.                                                                           |
+| **Context-aware sequencing** | Searchable dropdown pools update from upstream choices (sources → joins → derivations → mappings). |
+| **Searchable dropdowns** | **Every** dropdown is a searchable combobox (type-to-filter). Applies to join type, files, operators, columns, derivations, cast types, value sources, and all derivation argument pickers. No plain `<select>` without search. |
 
-### 3.4 Visual design & UX principles
 
-The UI should feel like a **focused professional tool** — not a bare form, and not a flashy marketing site.
+### 3.3 Stack
 
-| Principle | Guideline |
-|---|---|
-| **Tone** | Calm, confident, workmanlike. Suitable for repeated use by data/ops users. |
-| **Not plain** | Use clear hierarchy, spacing, section cards, and a visible stepper so the wizard feels intentional — avoid an unstyled “default HTML form” look. |
-| **Not loud** | No heavy gradients, neon accents, parallax, or decorative animation. Avoid illustration-heavy empty states. |
-| **Engagement** | Keep users oriented and progressing: step progress, inline validation, “available columns” context panel, success/error toasts, completed-step checkmarks, short helper text per section. |
-| **Color** | Neutral background (light grey or soft white) + **one** restrained accent for primary actions and active step. Semantic colors only for success / warning / error. |
-| **Typography** | One clean sans-serif stack; clear heading vs body vs label sizes; monospace for JSON preview only. |
-| **Density** | Comfortable form density — enough whitespace to scan, not cramped; avoid oversized marketing-style hero blocks. |
-| **Components** | Consistent buttons, inputs, tables for schema preview, collapsible sections for filters/derivations. Subtle borders/shadows — no skeuomorphism. |
-| **Feedback** | Every save/validate/upload shows clear outcome. G0 errors map to the wizard step and field where possible. |
-| **Accessibility** | Sufficient contrast, keyboard-friendly controls, visible focus states — engagement without relying on color alone. |
 
-**Engagement comes from clarity and progress**, not from visual noise.
+| Layer      | Choice                                     | Notes                                                               |
+| ---------- | ------------------------------------------ | ------------------------------------------------------------------- |
+| Frontend   | React + TypeScript + Vite                  | Port **5173**; proxy `/api` to backend                              |
+| Styling    | Tailwind CSS / shadcn-ui (or equivalent)   | See §3.4                                                            |
+| Backend    | FastAPI under `config_ui/backend/`         | Port **8002**; optional for pure client-side adapter in early spike |
+| Validation | `jsonschema` + `schema/config.schema.json` | Same G0 rules as engine                                             |
+| CSV parse  | PapaParse or equivalent                    | Header extraction in browser                                        |
 
-**Avoid**
 
-- Full-screen gradients, glassmorphism stacks, or “dashboard template” clutter unrelated to the task  
-- Auto-playing transitions between steps  
-- Dark/light theme toggle in v1 (pick one readable light theme unless user requests otherwise)  
+### 3.4 Visual design
 
-**v1 layout sketch**
+Professional, restrained tool — not a bare form, not a marketing site.
+
+
+| Principle     | Guideline                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| Tone          | Calm, workmanlike; suitable for repeated data/ops use                                         |
+| Hierarchy     | Clear sections, spacing, subtle cards; blueprint sidebar always visible                       |
+| Color         | Neutral background + one restrained accent; semantic colors for success/warning/error only    |
+| Density       | Mapping grid is compact; forms elsewhere are comfortable to scan                              |
+| Feedback      | Inline validation, error highlights, toasts; G0 errors mapped to field/section where possible |
+| Accessibility | Contrast, keyboard navigation, visible focus states; dropdowns keyboard-selectable with search |
+
+
+**Avoid:** heavy gradients, glassmorphism, auto-playing transitions, dark/light toggle in v1.
+
+**Layout sketch (after step 31 — §4.1 strip + drawer):**
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│  Config Builder          [metadata ▾]     Step 3 of 8        │
-├──────────────┬───────────────────────────────────────────────┤
-│  Stepper     │  Main panel (current step form)               │
-│  ● Setup     │                                               │
-│  ● Upload    │                                               │
-│  ○ Filters   │                                               │
-│  …           │                                               │
-├──────────────┤                                               │
-│  Available   │                                               │
-│  columns     │                                               │
-│  (context)   │                                               │
-└──────────────┴───────────────────────────────────────────────┘
-│  [← Back]                              [Continue →]          │
-└──────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│  migration_id │ client_id │ version   [Clear] [Load] [Export]    │
+├──────────────────────────────────────────────────────────────────┤
+│  Session files: 2 sources · 1 target   [Manage files] [Preview]  │
+├──────────────┬───────────────────────────────────┬───────────────┤
+│  Blueprints  │  Active blueprint — main viewport │  (drawer)     │
+│  ● BP 1      │  ┌─ Target ─────────────────────┐ │  Manage /     │
+│  ○ BP 2      │  ├─ Sources ────────────────────┤ │  Preview      │
+│  [+ Add]     │  ├─ … blueprints sections … ────┤ │               │
+│              │  └─ Mapping grid ───────────────┘ │               │
+└──────────────┴───────────────────────────────────┴───────────────┘
 ```
+
+Compact strip always visible; **Manage files** (narrow drawer) and **Preview** (wide sheet, step **35**) open over the viewport. §4.1 steps **31–35** shipped; **36** planned.
 
 ---
 
-## 4. Wizard flow
+## 4. Application layout
 
-Linear wizard with **Back** navigation. Metadata editable from a persistent **Settings** panel at any step.
+Regions:
 
-```
-┌─────────────┐   ┌──────────────┐   ┌────────────────┐   ┌──────────────┐
-│ 1. Setup    │ → │ 2. Upload    │ → │ 3. Per-source  │ → │ 4. Joins     │
-│ metadata,   │   │ sources +    │   │ pre-filters    │   │ (if N>1)     │
-│ N sources,  │   │ empty targets│   │                │   │              │
-│ M targets,  │   │              │   │                │   │              │
-│ paths       │   │              │   │                │   │              │
-└─────────────┘   └──────────────┘   └────────────────┘   └──────────────┘
-       ↓
-┌─────────────┐   ┌──────────────┐   ┌────────────────┐   ┌──────────────┐
-│ 5. Derive   │ → │ 6. Post-     │ → │ 7. Map to      │ → │ 8. Review    │
-│ columns     │   │ filters      │   │ target(s)      │   │ JSON +       │
-│             │   │              │   │ per blueprint  │   │ download     │
-└─────────────┘   └──────────────┘   └────────────────┘   └──────────────┘
-```
 
-### Step 1 — Setup
+| Region                  | Role                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Global header**       | Root metadata (`migration_id`, `client_id`, `version`); **Clear session**; **Load config**; **Export Configuration** |
+| **Session files strip** | Compact summary of uploaded sources/targets; **Manage files** + **Preview** open the session-files drawer (§4.1) |
+| **Blueprint sidebar**   | Ordered list of blueprints — add, clone, delete, reorder; **editable names**; **collapsible rail** (steps **36–37**); **drag-resizable width** when expanded (steps **53–54**, §4.4) |
+| **Main viewport**       | Per-blueprint configuration (§5); **single-step focus + section navigator** (step **38**); navigator **drag-resizable** (step **55**, §4.4) |
+| **Session files drawer**| Right-side Manage slide-over (~480px) (§4.1) — closed by default                                        |
+| **Preview sheet**       | Wide right sheet for schema inspection (§4.1 / step **35**) — closed by default; separate width from Manage |
 
-- `migration_id`, `client_id`, `version` — **defaults provided**, user may change **any time** (settings drawer / header).
-- Count: **N source files**, **M target files**.
-- **Connection paths:** user may set `base_path` and `target_path`; if omitted, default to the directory where files were uploaded (BE stores upload session path; generated config uses that path).
-- Option: **Load existing config.json** to populate wizard (edit mode).
 
-### Step 2 — Upload files
+**Blueprint sidebar rules:**
 
-| Upload | Rules |
-|---|---|
-| Source CSVs (N) | Must have header row + data rows; infer column names (and sample types). |
-| Target CSVs (M) | **Headers only** — reject files with data rows. Headers = `target_column` names. |
+- Reorder immediately recalculates 1-based `sequence_order` for every blueprint.
+- Selecting a blueprint loads its slice in the main viewport.
+- Supports use cases C and D (multiple blueprints with different or shared sources).
+- **Display name (step 36):** each blueprint has an editable **label** so users can tell outputs apart (e.g. “Employees export”, “Dept rollup”). Renaming is workspace/session UX; export maps label → engine `comment` (import hydrates back). Does not change `sequence_order`.
+- **Section collapse (step 36):** Target → Mapping sections could collapse in the prior stacked layout. **Superseded for primary UX by step 38** single-step navigator (accordion no longer the main model).
+- **Sidebar collapse (step 37):** the entire Blueprints left navigator can **collapse to a thin rail** so the configuration viewport uses more horizontal space; expand restores the full list. Preference is UI chrome (e.g. `sessionStorage`); does not change exported engine JSON.
+- **Step navigator (step 38):** only one config step visible; in-viewport step rail highlights current step; click unlocked steps to jump; gray locked steps; Prev/Next among unlocked steps.
+- **Resizable shell panels (steps 53–55, §4.4):** when the Blueprints sidebar is expanded, and for the step navigator, the user can **drag the divider** (↔ cursor) to resize panel width — Cursor-style layout chrome. Collapse rail stays fixed-width; resize applies only when expanded.
+
+**Global header — metadata binding:**
+
+
+| UI field       | Engine JSON key |
+| -------------- | --------------- |
+| `migration_id` | `migration_id`  |
+| `client_id`    | `client_id`     |
+| `version`      | `version`       |
+
+
+**Connection paths:** user may set `base_path` and `target_path`; if omitted, default to upload session directory. Backend stores session path; generated config references it.
+
+### 4.1 Session files UX redesign (enhancement — **decided**; strip + Manage + Preview wide sheet + deep links done)
+
+#### Problem
+
+The always-visible **Session files** upload panel (source + target zones, file cards, schema tables) consumes a large share of vertical space (`max-h-[40vh]` today). Blueprint configuration (Target → Mapping) is the primary work surface and feels cramped once multiple files are uploaded.
+
+**Follow-up problem (post–31–34):** Preview currently reuses the same ~480px right rail as Manage. Wide CSVs (dozens–hundreds of columns) make that surface feel like a peek, not an inspection tool — horizontal scrolling in a quarter-width panel is poor UX.
+
+#### Decision
+
+**Chosen approach: Option D — compact strip + right-side surfaces**, with separate **Manage files** and **Preview** actions.
+
+| Option | Status |
+| ------ | ------ |
+| **A. Separate page** | Rejected for Phase 1 — extra routing friction for session-scoped files |
+| **B. Centered modal** | Fallback if sheet proves awkward on small screens; not primary |
+| **C. Collapsible panel only** | Rejected — insufficient when many files are open |
+| **D. Side surfaces** | **Selected** — Manage = narrow drawer; Preview = **wide right sheet** (see locked prefs) |
+
+#### Locked UX preferences (product + best-practice defaults)
+
+
+| Topic | Decision |
+| ----- | -------- |
+| Manage surface | Right **narrow drawer**, ~`min(480px, 100vw)`; Esc / backdrop / Close dismisses |
+| Preview surface | Right **wide sheet** (not the same width as Manage): ~`min(1100px, 92vw)` or ~75–80vw, full height; Esc / backdrop / Close dismisses. On small viewports, use nearly full width (`~95–100vw`) |
+| Manage vs Preview | **Two buttons** on the strip — do not merge into one tabbed “god” surface. Manage = edit uploads; Preview = read-only schema. **Different widths by job** — do not stretch Manage to match Preview |
+| Manage drawer | Tabs **Sources \| Targets**: upload zones, alias edit, remove, target header-only strip warning (§5.2) |
+| Preview content | File picker (slim list) + detail: **sources** = columns + sample rows (up to ~5); **targets** = headers only. No edit controls. Show **all** columns (no UI column cap) |
+| Preview scrolling | Table (or table container) **scrolls horizontally** when columns exceed sheet width; vertical scroll for tall content. **Sticky / locked column header row** while the user scrolls the sample rows (and when scrolling a long column list, if applicable) |
+| Empty session | Strip shows primary CTA **Manage files** (“Add source & target CSVs”). **Do not** auto-open the drawer on every load/clear (avoid surprise focus steal) |
+| After Load config | **Do not** auto-open Manage. If imported files have no sample rows, strip shows a quiet hint (e.g. “Re-upload sources for sample preview”) |
+| Deep links | Blueprint **Sources** / **Target** sections may include **Upload more…** / **Manage files** that open the Manage drawer on the matching tab |
+| Persistence | Session-scoped uploads via existing APIs; no engine JSON shape change |
+
+#### Spec (implementers)
+
+**Shipped (steps 31–34):**
+1. **Compact session strip** — connection badge, counts / short names, empty + optional post-import hint, **Manage files** + **Preview**.
+2. **Manage files drawer** — Sources | Targets; upload, alias, remove; scrollable list.
+3. **Preview** (v1) — select a file → schema table; sources include sample rows; targets headers only; read-only.
+4. Tall always-on Session files panel removed.
+5. Focus trap; return focus to the control that opened the surface.
+6. Deep links from blueprint Sources / Target → Manage on matching tab.
+
+**Planned polish (step 35 — Preview wide sheet) — shipped:**
+7. Split Preview from Manage width — **wide right sheet** sizing per locked prefs.
+8. **Horizontal scrollbar** when columns overflow the sheet.
+9. **Sticky / locked thead** while scrolling sample rows vertically.
+10. Optional later (not blocking): sticky first data column name for extreme widths.
+
+#### Acceptance criteria
+
+**§4.1 core (shipped):**
+- Main layout no longer reserves a tall permanent upload region; viewport height is dominated by blueprint sections.
+- User can upload, rename alias, remove, and preview schemas without leaving the workspace.
+- Existing §5.2 rules still hold (header-only targets, alias suggestion, cascade on delete).
+- Keyboard: surface traps focus; Esc closes.
+
+**Preview wide sheet (step 35 — shipped):**
+- Preview uses substantially more width than Manage on desktop (wide sheet, not ~480px rail).
+- Wide files remain usable via horizontal scroll; column headers stay visible while scrolling sample rows down.
+
+### 4.2 Blueprint chrome UX (enhancement — **decided**; steps **36–37**)
+
+#### Problem
+
+With several blueprints and a long Target → Mapping stack, users struggle to (a) tell blueprints apart when labels are generic (“Blueprint 1”), (b) scan/focus one section without endless vertical scrolling, and (c) keep enough **horizontal** width for mapping grids and wide pickers while the left navigator is always open.
+
+#### Locked UX preferences
+
+
+| Topic | Decision |
+| ----- | -------- |
+| Editable names | User can **rename** a blueprint from the sidebar (inline edit or rename control). Label is required non-empty; uniqueness preferred but not hard-blocked. Persist with session workspace / clone copies the name with a suffix (e.g. “Copy”) |
+| Section collapse / expand | Each main-viewport **section** (Target, Sources, Pre-filters, **Pre-join keys**, Joins, Derivations, Post-filters, Mapping) supports **collapse and expand**. Collapsed = header (+ optional short summary); expanded = full section body |
+| Sidebar collapse | Entire Blueprints left navigator collapses to a **thin rail** (~icon + active label hint) so the config viewport widens; one control expands it again |
+| Default state | Sections: sensible defaults (missing → expanded). Sidebar: expanded by default; remember last collapse choice in UI chrome (`sessionStorage`) |
+| Scope | Collapse / rename chrome does not change exported engine JSON beyond existing label → `comment` mapping |
+
+#### Acceptance criteria (step 36 — shipped)
+
+- User renames a blueprint and the sidebar (+ active viewport chrome) show the new name immediately; name survives session restore / clone appropriately.
+- User can collapse and expand blueprint sections; collapsed sections free vertical space without losing data.
+
+#### Acceptance criteria (step 37 — shipped)
+
+- User can hide the Blueprints sidebar to free horizontal space for configuration, then restore it from the collapsed rail.
+
+### 4.3 Blueprint step navigator (enhancement — **decided**; step **38** shipped)
+
+#### Problem
+
+Even with collapsible sections, the center still presents Target → Mapping as one tall scroll. Users lose place, jump into Mapping before Sources/Target are ready, and waste viewport height on inactive sections.
+
+#### Decision
+
+**Single-step focus** for the active blueprint: only one configuration step is visible at a time. A **section navigator** (inside the main viewport, separate from the Blueprints list) shows progress and allows jumping. **Prev / Next** walk the ordered flow.
+
+#### Locked UX preferences
+
+
+| Topic | Decision |
+| ----- | -------- |
+| Visibility | **One step body at a time** in the center work area (Target → Sources → Pre-filters → **Pre-join keys** → Joins → Derivations → **Mapping → Post-filters**) |
+| Navigator | Vertical (preferred) or compact list of steps beside/above the work area — **not** merged into the Blueprints sidebar |
+| Current step | **Strongly highlighted** in the navigator so the user always knows where they are |
+| Direct jump | User may **click any non-grayed** step in the navigator to open it immediately |
+| Prev / Next | Always available (enable/disable from prerequisites): move to previous/next **allowed** step in order |
+| Gray / locked | Steps whose **prerequisites are unmet** are grayed / disabled; tooltip explains what to finish first. Locked steps are **not** clickable |
+| Optional steps | Pre-filters, Joins, Derivations, Post-filters unlock when prerequisites hold but may remain empty — unlocking ≠ requiring content |
+| Prerequisites (v1) | **Target** + **Sources**: always available. **Pre-filters / Joins / Derivations**: require root source. **Mapping** + **Post-filters**: require root source **and** ≥1 target column (Post-filters follows Mapping in the navigator — step **40**) |
+| Per-blueprint memory | Remember last active step per blueprint when switching Blueprints sidebar selection |
+| Scope | UI chrome only; does not change engine JSON shape |
+
+#### Spec (implementers)
+
+1. Replace default “all sections stacked” center layout with **navigator + single active step panel**.
+2. Highlight **current** step; show quiet ready/complete affordance where useful; gray locked steps.
+3. Click unlocked navigator item → set current step; **Prev** / **Next** advance among unlocked neighbors (skip locked).
+4. Keep existing section content components (Target, Sources, …); only change chrome / routing of which one mounts or is shown.
+5. Step **36** accordion collapse may become secondary or unused once single-step mode ships — prefer one primary model (single-step); avoid two competing expand paradigms.
+
+#### Acceptance criteria (step 38 — shipped)
+
+- Only the active step’s form fills the center; navigator shows highlighted current step.
+- Clicking an unlocked step jumps there; grayed steps do not navigate; tooltip/reason is clear.
+- Prev / Next move through allowed steps without leaving the workspace.
+- Incomplete prerequisites keep Mapping (and other gated steps) gray until ready.
+
+### 4.4 Resizable shell panels (enhancement — **decided**; steps **53–55**)
+
+#### Problem
+
+Blueprints sidebar (`~w-64`) and step navigator (`~w-44`–`w-52`) are fixed widths. Mapping grids and wide pickers need more horizontal space; long blueprint names / step labels sometimes need a wider rail. Collapse (step **37**) helps only as an on/off — users cannot fine-tune like Cursor / IDE split panes.
+
+#### Decision
+
+**Shell-only horizontal resize (recommended Option A):** drag dividers between (1) Blueprints sidebar ↔ main viewport and (2) step navigator ↔ step body. Shared resize primitive; persist widths as UI chrome only.
+
+**Out of scope for this enhancement:** modal Advanced token sidebars, Manage/Preview drawer widths, vertical resize of header / session-files strip.
+
+#### Locked UX preferences
+
+| Topic | Decision |
+| ----- | -------- |
+| Affordance | Thin divider hit target; hover shows **↔** (`col-resize`); drag updates width live |
+| Reset | **Double-click** divider restores default width for that panel |
+| Keyboard | Focusable splitter; Left/Right arrows nudge width (a11y) |
+| Clamps | Per-panel **min** / **max** so Mapping / labels stay usable (e.g. sidebar ~180–480px; step nav ~140–320px — exact tokens in implementation) |
+| Collapse interaction | Collapsed Blueprints **rail** stays fixed (`~w-11`); resize handle hidden or inactive while collapsed; expand restores **last dragged** width (or default if never set) |
+| Persistence | `sessionStorage` (same class of preference as sidebar collapse); **not** in exported engine JSON |
+| Tone | Restrained — no loud grip icons; divider may strengthen slightly on hover (match §3.4) |
+
+#### Spec (implementers)
+
+1. Shared horizontal `ResizeHandle` / `ResizableSplit` used by shell layouts only.
+2. Wire Blueprints sidebar (expanded) + step navigator; main content takes remaining flex space (`min-w-0`).
+3. Pointer capture during drag; prevent text selection; release commits width to state + storage.
+4. Do not change engine JSON, session API payloads, or blueprint model fields.
+
+#### Acceptance criteria (steps 53–55)
+
+- Hovering the Blueprints ↔ viewport divider shows ↔; drag changes sidebar width within clamps; preference survives refresh in the same tab session.
+- Collapse → expand restores the resized width (not forced back to the old fixed `w-64` unless never resized).
+- Step navigator divider behaves the same relative to the step body.
+- Double-click resets that panel to its default width.
+- Exported / imported config JSON is unchanged by resize chrome.
+
+---
+
+## 5. User workflow
+
+This is the end-to-end flow a user follows inside the app.
+
+### 5.1 Start session
+
+1. Enter metadata in the header (defaults provided; editable any time).
+2. Optionally **load existing `config.json`** → backend parses → frontend hydrates workspace (edit mode).
+3. Create one or more blueprints in the sidebar (M = number of target outputs).
+4. Optionally **Clear session** — discard the current workspace and server session, then start a new empty session (see §5.5).
+
+### 5.2 Upload files
+
+Upload happens at session level; blueprints reference uploaded files.
+
+**UI placement:** Upload/alias/remove live in the **Manage files drawer** (opened from the compact session strip — step **31**); schema inspection in the **Preview wide sheet** (step **33**; width polish step **35**); the main shell shows only the compact session strip.
+
+
+| Upload          | Rules                                                                      |
+| --------------- | -------------------------------------------------------------------------- |
+| **Source CSVs** | Header row required; infer column names (and sample types for cast hints). |
+| **Target CSVs** | Headers define output schema. Data rows stripped with warning.             |
+
 
 - Auto-suggest **alias** per source from filename (editable).
-- Show schema preview table per file.
+- Show schema preview per file via the **Preview wide sheet** (§4.1 / steps **33**, **35**); Manage cards stay lean (alias / remove / strip warning).
+- Phase 1 connection: **Local File Directory** — parse headers in-browser into a **Column Schema Cache**.
 
-### Step 3 — Pre-filters (per source, before join)
+Maps to `connections` + `sources.root_table` / `joins[]` (`file_name`, `alias`, `connection_ref`).
 
-User configures filters **per source file** to reduce rows **before** that source participates in joins.
+### 5.3 Configure each blueprint (main viewport)
 
-| Source role | UI behaviour | Generated config |
+Step navigator order (step **40**, updated step **46**): Target → Sources → Pre-filters → **Pre-join keys** → Joins → Derivations → **Mapping → Post-filters**. Only one step body is shown at a time (§4.3).
+
+Work through steps in navigator order for the active blueprint.
+
+#### 5.3.1 Target configuration
+
+
+| Item             | Detail                              |
+| ---------------- | ----------------------------------- |
+| Output file name | `target.file_name`                  |
+| Target schema    | Three tracks (pick one or combine): |
+
+
+
+| Track               | Behavior                                                                        |
+| ------------------- | ------------------------------------------------------------------------------- |
+| **Manual**          | Empty mapping grid; user clicks **Add Column** and types `target_column` names. |
+| **Template upload** | Upload target CSV; parse headers; one grid row per header.                      |
+| **Hybrid**          | After template load, rows stay editable — rename, delete, or add columns.       |
+
+
+Empty state banner: *"No target columns defined. Click 'Add Column' or upload a target CSV template to begin mapping."*
+
+#### 5.3.2 Sources
+
+**Root source:** searchable dropdown of uploaded source files + mandatory alias (default: shortened filename).
+
+Per blueprint, user selects which uploaded source files belong to this blueprint (supports use case C). The root table is always one file; additional files are joined in §5.3.5.
+
+Maps to `sources.root_table` (`connection_ref`, `file_name`, `alias`).
+
+#### 5.3.3 Pre-filters
+
+Filters applied **before** join merge, **per source file** — always **individual table scope**, never cross-table.
+
+**Locked product preference (step 39):**
+
+| Topic | Decision |
+| ----- | -------- |
+| Scope | For **each source selected on this blueprint**, configure filters using **only that source’s** columns + alias |
+| Framing | Sequential list of sources (root first, then each additional selected source) — **not** “Root table / Join tables” |
+| Root | Builder → `blueprint.pre_filters` with `root_alias.column` only |
+| Additional source | Same builder → `joins[].pre_filters` on the join that uses that file (attach on join create / export) |
+| Not here | Join ON conditions (§5.3.5); cross-table rules that need another table’s columns |
+
+**Example:** To keep only departments named `AI Engg` before/with the join, put a rule on the **dept** source pre-filters (`dept.name == 'AI Engg'`), not on root and not in post-filters as `dept.name`.
+
+Column and operator pickers are **searchable dropdowns** (§3.2). Joins (§5.3.5) remain the place for join type / ON — not for discovering “which tables get pre-filters.” CASE-like join keys belong in **Pre-join keys** (§5.3.4), not pre-filters.
+
+##### Filter expression token assistance (step **41**)
+
+Predicate rows use searchable column pickers. **Expression** rows show a scoped **available-token** list; click inserts at the caret.
+
+**Locked UX preferences:**
+
+| Topic | Decision |
+| ----- | -------- |
+| When | Whenever an **expression** filter node is active (pre-filters, post-filters; same pattern as derivation Advanced tokens) |
+| What | Show a **scoped available-token list** under the expression editor |
+| Pre-filter scope | That source’s qualified columns only — `alias.column` (sample style); never `alias__column` |
+| Post-filter scope | Unqualified **target** column names only (§5.3.7) |
+| Interaction | Click inserts the token into the expression field at the caret |
+| Empty | If scope is empty, show why (e.g. “Select root source first”) |
+| Out of scope | Join ON stays predicates/groups only — no expression token panel there (§5.3.5 note) |
+
+#### 5.3.4 Pre-join computed keys
+
+**Purpose:** Let users **derive join keys** the same way they derive columns — Visual `CASE_WHEN` / COALESCE-style recipes + Advanced expression — **before** merge. Join ON then stays a simple merge-safe `upstream.col == joined.col` (§5.3.5).
+
+**Pipeline intent (engine — §10.2 item 4):**
+
+```text
+pre-filters → pre-join computed keys → joins → derivations → mapping → post-filters
+```
+
+Config UI must not put SQL `CASE` / free-form expressions on join ON. Pre-join keys are the supported path for CASE-like join logic (Option A).
+
+**Wizard placement:** new viewport step **Pre-join keys** — after **Pre-filters**, before **Joins** (step **46**). Optional when blueprint uses only one source; unlocked when root source is configured (same gate as Joins).
+
+**Blueprint UI model (session + export adapter):**
+
+| Field | UI control | Notes |
+| ----- | ---------- | ----- |
+| Key list | Section panel + Add key | Ordered list per blueprint |
+| Output name | Text input | e.g. `effective_venture_id` — unique within upstream scope |
+| Builder | Visual (default) + Advanced | Reuse derivation builder patterns (§5.3.6) |
+| Scope | Auto | **Upstream only:** `root_table` + preceding joins (`joins[0..n-1]`). No columns from the table **being joined** in this step |
+| Reference form | Token pool | Qualified `alias.column` e.g. `c.effective_venture_id` — same style as other wizard tokens |
+
+**Export (step 49 / 56):** emit blueprint field `pre_join_derivations[]` (derivation-shaped: `variable_name`, `transform_type`, `expression` / REGEXP / CASE fields) **after** `pre_filters`, **not** inside `joins[].conditions` or post-join `derivations[]`. Omit when empty. Join ON references the materialized `{root_alias}.{variable_name}` only. **Official contract:** parent [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) §2.3.5 / Phase **9.21** (schema + runtime accept the field).
+
+**Builder modes (parity with derivations where applicable):**
+
+| Mode | Behavior |
+| ---- | -------- |
+| **Visual (default)** | Output name + searchable operation dropdown (`CASE_WHEN`, `COALESCE`-style null default, …) + scoped argument pickers from upstream token pool |
+| **Advanced** | Monospace expression editor; **searchable** sidebar of valid upstream tokens (filter-as-you-type; click inserts — step **51**) |
+
+Mode switching follows derivation rules: Visual → Advanced serializes when possible; Advanced → Visual confirms overwrite.
+
+**Join integration (§5.3.5):**
+
+- **Match columns** left operand dropdown includes raw upstream columns **and** pre-join key outputs for the current upstream scope.
+- **Compound rules** left operands include pre-join keys; right operands unchanged (joined table or literal).
+- Pre-join keys are **reusable** across multiple joins on the same blueprint when scope allows (e.g. root key used before first join; keys after join *n* visible to join *n+1* only if defined before that join in the ordered list).
+
+**Examples the UI must support:**
+
+| User intent | Pre-join key | Join ON |
+| ----------- | ------------ | ------- |
+| Null/zero venture id → default 1 | `CASE WHEN c.venture_id IS NULL OR c.venture_id = 0 THEN 1 ELSE c.venture_id` → `c.effective_venture_id` | `c.effective_venture_id == v.id` |
+| COALESCE-style default | Visual COALESCE / CASE recipe on upstream column | `alias.coalesced_key == joined.id` |
+| Multi-step joins | Key on root used in join 1; second key after join 1 used in join 2 | Simple equality per join |
+
+**Validation (UI + cascade):**
+
+- Output name required, unique per blueprint pre-join key list.
+- Builder must reference only in-scope upstream columns.
+- Joins that reference a pre-join key must do so **after** that key appears in the ordered pre-join list (or key is defined before the join index in export order).
+- Cascade plain-language errors for missing/broken pre-join key refs.
+
+**Relationship to step 45:** the Join ON Null/zero helper was interim and is **removed in step 50**; CASE-like keys live only in Pre-join keys.
+
+**Out of scope (Phase 1):**
+
+- Expression objects on `joins[].conditions` (§10.2 item 5).
+- Post-join derivations as join keys (derivations still run after joins — §5.3.6).
+- Engine implementation in `csv_data_transformer/` from Config UI PRs.
+
+#### 5.3.5 Joins
+
+**Joins** (when blueprint uses 2+ sources): **Add Join** opens a modal dialog.
+
+
+| Modal field    | UI control                                                        | Engine field           |
+| -------------- | ----------------------------------------------------------------- | ---------------------- |
+| Join type      | Searchable dropdown: `INNER`, `LEFT`, `RIGHT` (engine also supports `OUTER`) | `joins[].join_type`    |
+| Secondary file | Searchable dropdown from uploaded files                                      | `joins[].file_name`    |
+| Alias          | Text input                                                        | `joins[].alias`        |
+| **Join ON**    | Progressive condition UI (see below)                              | `joins[].conditions[]` |
+
+
+Sequential joins only — no arbitrary join graphs.
+
+##### Join ON — progressive UX (steps **43–45**)
+
+Join ON must cover every pattern the **engine can actually run** today: predicates + nested **AND** / **OR** groups, with at least one **merge-safe** `upstream.col == joined.col` key. Reuse filter builder patterns (§5.3.3) for compound mode, adapted for join operand scoping.
+
+**Progressive modes** (Join modal):
+
+
+| Mode | UI | Audience |
+| ---- | -- | -------- |
+| **Match columns** (default) | Compact key-pair list: Left (upstream) · Right (joined). Add key. Emits equality column predicates (implicit AND across pairs). Left list includes **Pre-join key** outputs | Most users |
+| **Compound rules** | Full condition builder (`allowExpressions={false}`): predicates + nested AND/OR | Power users |
+
+Mode switches must not silently destroy work: Match ↔ Compound serialize when possible.
+
+**CASE-like keys (step 50):** do **not** use a Join ON helper. Use **Pre-join keys** (§5.3.4) — recipe “Null or zero → default” opens that builder; then Match columns on `alias.effective_* == joined.id`.
+
+**Supported condition forms (export):**
+
+
+| Form             | UI                                            | Engine JSON                                      |
+| ---------------- | --------------------------------------------- | ------------------------------------------------ |
+| **Predicate**    | Single rule row / key pair                    | `{ left, operator, right?, right_type? }`        |
+| **Group**        | Nestable **AND** / **OR** container           | `{ logic, conditions: [...] }`                   |
+| **Implicit AND** | Multiple top-level predicates / key pairs     | Top-level `conditions[]` items combined with AND |
+
+
+Groups may **nest** (e.g. `(A AND B) OR (C AND D)`).
+
+**Predicate / key-pair scoping:**
+
+
+| Field      | Control                    | Scope rule                                              |
+| ---------- | -------------------------- | ------------------------------------------------------- |
+| Left       | Searchable dropdown        | `root_table` + preceding joins (through `joins[n-1]`)   |
+| Operator   | Searchable dropdown — full engine set | See operators below                                     |
+| Right      | Searchable dropdown or literal input  | Column from table **being joined**, or literal constant |
+| Right type | Auto or explicit           | `column` or `literal`                                   |
+
+
+**Operators** (engine-supported in join conditions): `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT_IN`, `LIKE`, `NOT_LIKE`, `IS_NULL`, `IS_NOT_NULL`.
+
+**Merge-key rule (must enforce in UI + cascade):** Save / export requires ≥1 **column == column** predicate (`right_type: column`) that can serve as a pandas merge key. Warn or block when the tree has no such key (literals-only or OR-only trees that cannot merge safely). Prefer merge-safe equality keys; other predicates may become post-merge filters and can break LEFT JOIN semantics.
+
+**Recipes strip** (one-click starters):
+
+- Single key
+- Two-key AND
+- Alternate key OR (e.g. SKU or legacy SKU)
+- “Null or zero → default id” → navigates to **Pre-join keys** with CASE_WHEN starter (step **50**) — does **not** insert OR-trees on Join ON
+
+**Live summary:** show a human-readable ON chip in the modal and on the Joins list (e.g. `c.department_id = v.id`, `(A AND B) OR C`), not raw JSON. Warn icon on the list when merge-key validation fails.
+
+**Examples the UI must support:**
+
+- Simple key: `emp.department_id == dept.id`
+- Multi-key AND: `emp.id == dept.emp_id` **AND** `emp.region == dept.region`
+- Alternate match: **OR** group — `emp.sku == prod.sku` **OR** `emp.legacy_sku == prod.sku`
+- Nullable guard: `dept.end_date IS_NULL` **OR** `dept.end_date >= emp.hire_date`
+- Null/zero default: use **Pre-join keys** (§5.3.4) — e.g. `effective_venture_id` then `c.effective_venture_id == v.id`
+
+**Unsupported on Join ON (Phase 1 — do not invent JSON):**
+
+- SQL `CASE … END` / `COALESCE` on either side of ON — use **Pre-join keys** (§5.3.4) instead
+- Free-form expression join keys
+- Post-join derivations as join keys (derivations run **after** joins — §5.3.6)
+
+**Advanced mode (optional):** toggle to view/edit the condition tree as formatted JSON within the join modal (same guardrails as derivation Advanced mode).
+
+**Operand scoping (strict):** left operands from upstream tables; right operands from the joined table only (or literals for non-key guards).
+
+#### 5.3.6 Derivations
+
+Calculated fields after joins, before mapping. Opened via modal or inline panel.
+
+**Dependency scope:** `root_table` columns + all `joins[]` aliases. Saved outputs register as `deriv.{variable_name}` in engine JSON and appear in the mapping autocomplete pool immediately.
+
+**Hybrid builder — two modes:**
+
+
+| Mode                         | Behavior                                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Visual Builder (default)** | Output name + searchable operation dropdown (`CONCAT`, `ADD`, `SUBTRACT`, `CASE_WHEN`, `UPPERCASE`, …) + searchable argument dropdowns from scope pool. No free-form typing. |
+| **Advanced Query**           | Monospace editor for custom expression logic; **searchable** sidebar lists valid tokens (`emp.salary`, `dept.id`, `deriv.*`) — filter-as-you-type; click inserts (step **51**). |
+
+
+**Mode switching:**
+
+- Visual → Advanced: serialize visual state to text when possible.
+- Advanced → Visual: confirm *"Switching back to Visual Builder may overwrite your custom advanced query. Proceed?"*
+
+Adapter maps UI operations to engine `derivations[]` (`EXPRESSION`, `CASE`, `REGEXP_REPLACE` per parent §2.3.6).
+
+#### 5.3.7 Post-filters
+
+**Pipeline fact (must not drift):** `post_filters` run **after** `mappings` on the **target** DataFrame. Emitted JSON keeps engine order (mappings before `post_filters`).
+
+**Sample-backed shape:** Engine samples with a non-empty post-filter use **expression + unqualified target column** (e.g. `"line_amount > 0"`). Do **not** emit `alias.column` or `alias__column` in post-filters.
+
+**Business intent vs placement:**
+
+| User intent | Where it belongs |
+| ----------- | ---------------- |
+| Filter one source before/with join (e.g. only dept `AI Engg`) | That source’s **pre-filters** (§5.3.3) — `dept.name == 'AI Engg'` |
+| Filter the **output row** after columns are mapped (e.g. keep rows where mapped `department_name` is `AI Engg`) | **Post-filters** on that **target** column name |
+
+Post-filters are **not** a multi-table working-set filter with `emp.*` / `dept.*`. Cross-table logic is: join (+ optional join pre-filters) → map needed columns onto the target → filter those target names.
+
+**Locked product preference (step 40):**
+
+| Topic | Decision |
+| ----- | -------- |
+| Column picker | **Mapped / target columns only** — no join or `deriv.*` tokens |
+| Step placement | **Post-filters after Mapping** in the step navigator so “post” matches pipeline timing |
+| Copy | Filters apply to **output / mapped target columns**, not source aliases |
+| UI forms | Predicate / group / expression allowed in the wizard (§3.2) |
+| Export (step **42**) | Adapter emits **sample-compatible** JSON: `{ "type": "expression", "value": "<target_column …>" }` with unqualified names. Wizard may keep predicates for UX. |
+
+#### 5.3.8 Mapping grid
+
+Dense spreadsheet table — each row = one `mappings[]` object.
+
+**Value sources (per target column):** every mapped target column is populated from **exactly one** of:
+
+| User choice | UI label (suggested) | `source_type` | `source_value` |
+|---|---|---|---|
+| **Source column** | Source column | `DIRECT` | Qualified column, e.g. `emp.email`, `dept.name` |
+| **Derived column** | Derived column | `DERIVED` | Derivation reference, e.g. `deriv.full_name` |
+| **Hard-coded value** | Constant | `CONSTANT` | Literal typed by user, e.g. `USA`, `0`, `ACTIVE` |
+
+No other mapping modes in Phase 1. Complex formulas belong in **derivations** (§5.3.6); the mapping row then references the derived output via **Derived column**.
+
+**Layout:** full-width scroll, sticky header (`sticky top-0`), compact padding (`py-1 px-2` equivalent). Tab advances cells; arrow keys navigate.
+
+| Column | Control | JSON key | Rules |
+|---|---|---|---|
+| Target Column | Text input | `target_column` | Unique, required |
+| Value source | Searchable dropdown | `source_type` | `DIRECT` \| `DERIVED` \| `CONSTANT`. Default `DIRECT` |
+| Value | Control varies by source | `source_value` | See table below |
+| Cast To | Searchable dropdown | `cast_to` | UI: `str`, `int`, `float`, `bool`. Adapter → engine dtypes (`int64`, `float64`, …) |
+| Nullable | Toggle | `is_nullable` | Default `true` |
+| Default if null | Optional text | `default_value` | Fallback when a **source** or **derived** value is null (not used for **constant** rows) |
+| Actions | Trash icon | — | Delete row |
+
+**Value control by source:**
+
+| Source | UI control | Options / input |
 |---|---|---|
-| **Root table** | Predicate / group / expression builder from that source’s columns | `blueprint.pre_filters` |
-| **Join tables** | Same UI per join file | `joins[].pre_filters` |
+| **Source column** | Searchable dropdown | All `root_table` and `joins[]` columns (`emp.first_name`, `dept.code`, …) |
+| **Derived column** | Searchable dropdown (or link to §5.3.6) | Saved derivations only (`deriv.{name}`) |
+| **Hard-coded value** | Plain text input | User-typed literal; adapter emits engine-valid constant mapping |
 
-Only show columns from the relevant source (with alias prefix in generated JSON).
+**Type inference (optional helper):** when value source is **Source column**, infer `cast_to` from sample data; user can override per row.
 
-### Step 4 — Joins (when blueprint uses 2+ sources)
+**Edge cases:**
 
-- Sequential joins matching engine order (array order in `sources.joins`).
-- User picks: `join_type` (dropdown), join file, alias, conditions from **column dropdowns** only (no free-text column names).
-- Conditions: predicate or AND/OR groups; operators from supported set (§2.5 parent doc).
-- **No advanced join types** beyond engine (no arbitrary join graphs).
+- Changing value source clears `source_value` immediately.
+- Red highlight when `target_column` is blank, or when **Source column** / **Derived column** references a deleted alias, column, or derivation.
+- **Hard-coded value** rows skip column/derivation pool validation (literal only).
 
-**Per blueprint:** user selects which sources belong to this blueprint (supports use case C). Sources not in a blueprint are omitted from that blueprint’s `sources` block.
-
-### Step 5 — Derivations
-
-- Add derivation rows: `EXPRESSION` | `REGEXP_REPLACE` | `CASE`.
-- **Expression levels** (all three, as recommended):
-  - **Simple:** column pickers, literals, operators via dropdowns.
-  - **Medium:** CASE branches, REGEXP_REPLACE pattern/replacement fields.
-  - **Advanced:** guarded free-text pandas expression (with safety hints; same rules as engine).
-- Show live **available columns** list (`alias.column` + `deriv.*`).
-
-### Step 6 — Post-filters
-
-- Applied on **mapped target columns** (engine runs post-filters after mappings; wizard keeps user-facing order: derive → post-filter → map).
-- Predicate, group, or expression forms (expression uses unqualified target column names per engine rules).
-
-**Wizard UX order (fixed):** derive → post-filter → map. The BE emits config in engine order; post-filter rules reference target column names from empty CSV headers collected in step 2.
-
-### Step 7 — Map to target (per blueprint)
-
-For each of M blueprints / target files:
-
-| Mapping option | UI |
-|---|---|
-| DIRECT | Source column dropdown (`alias.column`) |
-| DERIVED | Derivation dropdown (`deriv.name`) |
-| EXPRESSION | Simple/medium/advanced builder |
-| `default_value` | Optional literal when source is null |
-| `cast_to` | Dropdown: `str` \| `int64` \| `float64` \| `datetime64[ns]` |
-| `is_nullable` | Checkbox |
-
-**Type inference (best practice):**
-
-- Infer `cast_to` from source sample values (integer → `int64`, float → `float64`, date-like → `datetime64[ns]`, else `str`).
-- User can override per column.
-- Target-only columns (no source): EXPRESSION or literal; default `is_nullable: true` unless user sets default.
-
-**Use case D:** same source file selected as root for multiple blueprints; different mapping sets per target.
-
+**Use case D:** same source as root across multiple blueprints; different mapping sets per blueprint.  
 **Use case C:** each blueprint picks its own source subset and target file.
 
-### Step 8 — Review & export
+### 5.4 Export
 
-- Pretty-printed JSON preview.
-- G0 validate via BE (`POST /api/v1/config/validate` or similar).
-- Download `config.json`.
-- Optional: save session server-side (later).
+1. User clicks **Export Configuration** in the header.
+2. Adapter compiles full workspace state → engine JSON.
+3. G0 validation runs (backend or client + schema).
+4. On success: browser download of `config.json`. On failure: errors mapped to blueprint/section/field; export button stays disabled while blocking errors exist.
+
+Optional: pretty-printed JSON preview panel before download.
+
+### 5.5 Clear session
+
+Users often need a clean slate after a failed experiment or when switching to a different config without overlapping uploads.
+
+1. User clicks **Clear session** in the global header.
+2. UI confirms (destructive action) — clearing cannot be undone.
+3. On confirm:
+   - Call `DELETE /session/{id}` to remove the backend workspace (uploaded files + saved state).
+   - Clear the client session id (`localStorage`).
+   - Reset the in-browser workspace to defaults (one empty blueprint, no uploads, default metadata).
+   - Create a **new** upload session (`POST /session`) and continue editing.
+4. If the backend delete fails (e.g. already gone), still clear client state and create a new session — fail open for recoverability.
 
 ---
 
-## 5. Edit existing config
+## 6. State validation & guardrails
 
-- **Load** `config.json` → BE parses → FE hydrates wizard state.
-- User can change any step and re-export.
-- Round-trip must preserve valid configs produced by the engine (lossless for UI-supported features).
+
+| #   | Rule                                                                                                                                                                                                                                                             |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Cascade scan.** If a source file or alias changes or is removed, scan joins, filters, derivations, and mappings. Do **not** silently delete broken references — mark rows `hasError: true`, highlight in red, disable **Export Configuration** until resolved. |
+| 2   | **Join operand scope** — enforced per §5.3.5 predicate row rules.                                                                                                                                                                                                |
+| 3   | **Sequence sync** — blueprint reorder updates all `sequence_order` values.                                                                                                                                                                                       |
+| 4   | **G0 on export** — compiled JSON must pass `schema/config.schema.json`.                                                                                                                                                                                          |
+| 5   | **Round-trip** — load → edit → re-export must preserve valid configs for all UI-supported features.                                                                                                                                                              |
+
 
 ---
 
-## 6. Functional requirements
+## 7. Engine adapter (UI → JSON)
 
-| ID | Requirement |
+The UI may use simplified labels; the adapter must emit **sample-compatible** engine JSON (structure and reference style per §1):
+
+
+| UI concept | Engine target |
 |---|---|
-| FR-1 | User sets N sources and M targets; M = number of blueprints. |
-| FR-2 | Target uploads must be header-only; reject data rows with clear error. |
-| FR-3 | Support use cases A, B, C, D per parent §1.1. |
-| FR-4 | Pre-filter configuration per source; root filters emitted to `pre_filters`. |
-| FR-5 | Join configuration via dropdowns (columns, operators, join types, aliases). |
-| FR-6 | Derivations: EXPRESSION, REGEXP_REPLACE, CASE (simple + medium + advanced). |
-| FR-7 | Post-filters on target schema. |
-| FR-8 | Per-blueprint mappings to target headers with cast, nullable, default. |
-| FR-9 | Metadata defaults editable at any step. |
-| FR-10 | Connection paths user-configurable; default to upload directory. |
-| FR-11 | Preview JSON + G0 validation before download. |
-| FR-12 | Load and edit existing config files. |
-| FR-13 | FE communicates with BE only via REST API (no direct engine imports in FE). |
+| Source column | `source_type: DIRECT`, `source_value: "{alias}.{column}"` |
+| Derived column | `source_type: DERIVED`, `source_value: "deriv.{variable_name}"` |
+| Hard-coded value | `source_type: CONSTANT` → adapter maps to engine-legal constant (e.g. `EXPRESSION` literal per parent §2.3.7) |
+| Visual derivation ops | `derivations[].transform_type` + fields per parent §2.3.6 |
+| `cast_to` shorthand | `str`, `int64`, `float64`, `datetime64[ns]` |
+| Connections | Auto-generate `LOCAL_FILE_DIRECTORY` entry with uploaded `file_name` refs |
+| Join pre_filters | `joins[].pre_filters` with that join’s `alias.column` only |
+| Root pre_filters | `blueprint.pre_filters` with root `alias.column` only |
+| Post-filters | After `mappings` in emitted JSON; **unqualified target** names; prefer sample expression shape when exporting |
+| Filter expression dialect (export) | Pre/join predicates & mapping refs: `alias.column`. Post-filter expressions: bare `target_column`. Do not emit physical `alias__column` in downloaded JSON |
+
 
 ---
 
-## 7. Non-goals (v1)
+## 8. Backend API (draft)
 
-- Running transforms inside config UI (link to main API later).
+Prefix `/api/v1/`. Exact paths may change at implementation.
+
+
+| Method | Path                            | Purpose                                   |
+| ------ | ------------------------------- | ----------------------------------------- |
+| `POST` | `/session`                      | Create upload session                     |
+| `DELETE` | `/session/{id}`               | Delete session workspace (clear session)  |
+| `POST` | `/session/{id}/sources`         | Upload source CSV; return inferred schema |
+| `POST` | `/session/{id}/targets`         | Upload target CSV; return headers         |
+| `GET`  | `/session/{id}`                 | Get workspace state                       |
+| `PUT`  | `/session/{id}/metadata`        | Update metadata, paths                    |
+| `PUT`  | `/session/{id}/blueprints/{bp}` | Update blueprint slice                    |
+| `POST` | `/config/validate`              | G0 validate JSON                          |
+| `POST` | `/config/generate`              | Build config from session                 |
+| `POST` | `/config/import`                | Load existing JSON into session           |
+| `GET`  | `/config/export`                | Download generated JSON                   |
+
+
+---
+
+## 9. Non-goals (Phase 1)
+
+- Running transforms inside the Config UI (Phase 2 — sources + config → API).
+- Changing the parent `csv_data_transformer` package as part of Config UI checklist work.
 - Authentication / multi-user persistence.
 - Non-CSV formats.
-- Join graphs beyond sequential joins in `sources.joins`.
+- Join graphs beyond sequential `sources.joins`.
+- Node/canvas mapping graphs.
 
 ---
 
-## 8. Engine dependencies & gaps
+## 10. Sample contract & transformer clarity
 
-### 8.1 Pre-filter on join sources before merge
+### 10.1 Sample JSON is the UI contract
 
-**Requirement:** pre-filter must reduce data **before join** for **each** source.
+| Source | Role for Config UI |
+| ------ | ------------------ |
+| [`sampleConfig.json`](../sampleConfig.json) | **Primary sample (Option A)** — five blueprints in one file (direct + advanced + source-split); parent Appendix A |
+| Other engine samples (e.g. `samples/manual_advanced`) | Secondary feature examples; not the primary UI contract |
+| [`schema/config.schema.json`](../schema/config.schema.json) | Structural validity |
 
-| Source | Config field | Engine behaviour |
-|---|---|---|
-| Root table | `blueprint.pre_filters` | Applied after root extract, before any join |
-| Join tables | `joins[].pre_filters` | Applied after join file read, before merge |
+If a wizard capability is **not** demonstrated in samples, either (a) adapt export to the closest sample shape inside `config_ui/`, or (b) record it under §10.2 — do not change the engine from UI work.
 
-References in join `pre_filters` must use that join's `alias` only (e.g. `dept.status`).
+### 10.2 Engine contract items (Phase 9 — resolved)
 
-### 8.2 Post-filter timing
+Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Items **1–5** below are **resolved** by the engine (confirmed in parent **9.21**). Official pre-join field: `pre_join_derivations[]`. Config UI follow-ups **57–60** (sample re-bind, dual post-filter export, dialect freeze) remain on the checklist as needed.
 
-Engine applies `post_filters` **after** `mappings`. UI collects post-filter rules against target column names; BE generates config in correct order.
-
----
-
-## 9. Backend API (draft)
-
-Prefix e.g. `/api/v1/`. Exact paths TBD at implementation.
-
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/session` | Create upload session; return session id |
-| `POST` | `/session/{id}/sources` | Upload source CSV; return inferred schema |
-| `POST` | `/session/{id}/targets` | Upload empty target CSV; return headers |
-| `GET` | `/session/{id}` | Get wizard state |
-| `PUT` | `/session/{id}/metadata` | Update migration_id, paths, etc. |
-| `PUT` | `/session/{id}/blueprints/{bp}` | Update blueprint slice (filters, joins, …) |
-| `POST` | `/config/validate` | G0 validate JSON |
-| `POST` | `/config/generate` | Build config JSON from session |
-| `POST` | `/config/import` | Load existing JSON into session |
-| `GET` | `/config/export` | Download generated JSON |
+| # | Topic | Decision / status |
+| - | ----- | ----------------- |
+| 1 | **Post-filter predicates** | **Resolved** (engine **9.4**) — nested predicate/group **and** expression on unqualified target columns. Sample A.3 demonstrates both. UI dual export: checklist **58**. |
+| 2 | **Post-filter meaning** | **Resolved** (engine **9.4**) — after mappings on **target** columns only. Cross-table → source/join `pre_filters`. |
+| 3 | **Filter expression dialect** | **Resolved** (engine **9.4** + samples) — prefer `alias.column` (pre) / bare target names (post). UI freeze emit: checklist **59**. |
+| 4 | **Pre-join computed keys** | **Resolved** (engine **9.1** / **9.6–9.9** / **9.21**) — official field `pre_join_derivations[]` after `pre_filters`, before joins; schema + runtime accept it. UI export is first-class (checklist **56**). |
+| 5 | **Expression join ON** | **Resolved / rejected** (engine **9.2–9.3**) — predicates/groups only; CASE-like keys via `pre_join_derivations`. |
+| 6 | **Kitchen-sink sample** | **Resolved / shipped** — [`sampleConfig.json`](../sampleConfig.json) Option A catalog is the primary UI contract. |
 
 ---
 
-## 10. Frontend screens (summary)
+## 11. References
 
-1. **Setup** — counts, metadata, paths, import config  
-2. **Upload** — drag/drop sources + targets, alias edit, schema tables  
-3. **Pre-filters** — accordion per source  
-4. **Joins** — per blueprint, join chain builder  
-5. **Derivations** — row editor with type selector  
-6. **Post-filters** — target-column rules  
-7. **Mappings** — grid: target column ← source / deriv / expression  
-8. **Review** — JSON preview, validation status, download  
 
-Persistent: **settings bar** (metadata + paths).
+| Document                                                    | Purpose                                          |
+| ----------------------------------------------------------- | ------------------------------------------------ |
+| `[codeSanityGuilinesForAI.md](codeSanityGuilinesForAI.md)`  | Implementation rules (UX, FE, BE, errors, tests) |
+| `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)`           | Engine spec, use cases, config model             |
+| `[docs/CONFIG_TEMPLATE.md](../docs/CONFIG_TEMPLATE.md)`     | Config field reference                           |
+| `[schema/config.schema.json](../schema/config.schema.json)` | Output JSON Schema                               |
+| `[sampleConfig.json](../sampleConfig.json)`                 | Primary sample structure (UI contract)           |
 
----
-
-## 11. Acceptance criteria (v1)
-
-### Functional
-
-- [ ] User can create config for use case A (1 source, 1 target) and download valid JSON.
-- [ ] User can create use case B (join, 1 target).
-- [ ] User can create use case C (2+ blueprints, different sources).
-- [ ] User can create use case D (2+ blueprints, same source, different mappings).
-- [ ] Empty target CSV with headers only is enforced.
-- [ ] Loaded config round-trips through edit flow.
-- [ ] G0 validation passes on exported JSON for all supported scenarios.
-- [ ] FE has zero dependency on `csv_data_transformer` Python package.
-
-### UX / visual
-
-- [ ] Wizard stepper and section layout match §3.4 (structured, not plain defaults).
-- [ ] Visual design stays restrained — no heavy marketing-style or overly flashy styling.
-- [ ] User always sees current step, progress, and validation feedback without hunting for errors.
-- [ ] “Available columns” (or equivalent) context visible during filter/join/derive/map steps.
 
 ---
 
-## 12. References
+## 12. Checklist
 
-- Product spec: [`codeSanityGuilinesForAI.md`](codeSanityGuilinesForAI.md) — AI implementation rules (UX, FE, BE, errors, tests)
-- Parent use cases: [`docs/REQUIREMENTS.md` §1.1](../docs/REQUIREMENTS.md)
-- Config template: [`docs/CONFIG_TEMPLATE.md`](../docs/CONFIG_TEMPLATE.md)
-- JSON Schema: [`schema/config.schema.json`](../schema/config.schema.json)
-- Working examples: [`sampleConfig.json`](../sampleConfig.json), [`samples/manual_advanced/`](../samples/manual_advanced/README.md)
+Numbered checklist ordered for **incremental UI testing** — each step should be runnable and verifiable in the browser before moving on. Reference by number (e.g. *"implement step 6"*). Mark `[x]` when complete.
+
+**Testing flow:** shell → session → files → viewport sections (top to bottom per §5.3) → validation → export → import.
+
+### Implementation (1–18)
+
+- [x] **1.** Scaffold frontend — React + TypeScript + Vite + Tailwind/shadcn, design tokens (§3.3–§3.4).  
+  *Test:* `npm run dev` → app loads at `http://localhost:5173`.
+
+- [x] **2.** Workspace layout shell — global header, blueprint sidebar, main viewport with **empty section placeholders** in order: Target → Sources → Pre-filters → Joins → Derivations → Post-filters → Mapping (§4, layout sketch §3.4).  
+  *Test:* layout visible; sidebar and section headers render.
+
+- [x] **3.** Shared searchable combobox component (§3.2).  
+  *Test:* use in header or a scratch panel — type-to-filter works, keyboard selection works.
+
+- [x] **4.** Header metadata — `migration_id`, `client_id`, `version` bound to client state (§4, §5.1). Export / Load buttons present but disabled until later steps.  
+  *Test:* edit all three fields; values persist while navigating blueprints.
+
+- [x] **5.** Blueprint sidebar — add, clone, delete, reorder (drag or Up/Down); `sequence_order` recalculates; selecting a blueprint switches viewport (§4).  
+  *Test:* create 2+ blueprints, reorder, clone, delete; active blueprint highlights.
+
+- [x] **6.** Session file upload — source + target CSV upload, PapaParse headers, alias suggestion, schema preview table, strip target data rows with warning (§5.2). Phase 1 `LOCAL_FILE_DIRECTORY` connection label (§3.2).  
+  *Test:* upload `employees.csv` + header-only target CSV; see column preview and aliases.
+
+- [x] **7.** Viewport — **Target configuration** — output file name; manual / template / hybrid target columns (§5.3.1).  
+  *Test:* add columns manually or from target template; hybrid edit (rename, delete, add).
+
+- [x] **8.** Viewport — **Sources** — searchable root file dropdown + alias per blueprint (§5.3.2).  
+  *Test:* pick uploaded source; alias saves per blueprint.
+
+- [x] **9.** Viewport — **Pre-filters** — predicate/group builder per root and join file; searchable column/operator dropdowns (§5.3.3).  
+  *Test:* add a root pre-filter using columns from step 6 preview.
+
+- [x] **10.** Viewport — **Joins** — Add Join modal, compound ON (predicates + nested AND/OR), full operators, scoped operands (§5.3.5).  
+  *Test:* join two uploaded sources with a simple key, then an OR group.
+
+- [x] **11.** Viewport — **Derivations** — hybrid Visual + Advanced builder; outputs register in token pool (§5.3.6).  
+  *Test:* create a derivation; confirm it appears in downstream pickers (step 13).
+
+- [x] **12.** Viewport — **Post-filters** — rules on target column names (§5.3.7).  
+  *Test:* add a post-filter using target headers from step 7.
+
+- [x] **13.** Viewport — **Mapping grid** — source column / derived column / hard-coded value per row; cast, nullable (§5.3.8).  
+  *Test:* map columns for use case A; use derived output from step 11; add a constant row.
+
+- [x] **14.** State guardrails — cascade scan on alias/file delete, `hasError` highlights, disable Export on blocking errors (§6).  
+  *Test:* remove an uploaded source referenced in a join/mapping; see errors and disabled export.
+
+- [x] **15.** Client adapter + JSON preview panel — compile UI state to engine JSON in browser (no download yet) (§7).  
+  *Test:* preview JSON updates as you edit; structure matches `sampleConfig.json` shape.
+
+- [x] **16.** Backend scaffold — FastAPI app, CORS, session + blueprint APIs (§8); wire FE to persist session.
+  *Test:* `http://localhost:8002/api/v1/docs`; reload page restores session via API.
+
+- [x] **17.** G0 validation + **Export Configuration** download (§5.4, §7).
+  *Test:* export `config.json`; validation errors map to blueprint/section.
+
+- [x] **18.** Load config import, round-trip edit, backend tests, run instructions in `config_ui/README.md` (§5.1).
+  *Test:* import exported JSON → edit → re-export; `pytest config_ui/backend/tests`.
+
+- [x] **18a.** **Clear session** — header button confirms, deletes BE session, resets workspace, starts a new session (§5.5, §8).
+  *Test:* edit metadata / upload files → Clear session → confirm → defaults restored; reload does not bring back old session.
+
+### UX enhancement (31+)
+
+Session files space (§4.1 — compact strip + **Manage** narrow drawer + **Preview** wide sheet; Manage + Preview separate):
+
+- [x] **31.** Compact **session files strip** — replace tall inline upload panel with summary counts/names + **Manage files** and **Preview** actions (§4.1).
+  *Test:* with 2+ sources and a target, strip stays short; main viewport uses most of the height; empty state CTA visible.
+
+- [x] **32.** **Manage files** right drawer — Sources | Targets tabs; upload, alias edit, remove, target header-only warning (§4.1, §5.2).
+  *Test:* open from strip; upload/remove; aliases update strip and blueprint dropdowns; Esc closes.
+
+- [x] **33.** **Preview** right drawer — pick a file; sources show columns + sample rows; targets headers only; read-only (§4.1).
+  *Test:* Preview from strip; no edit controls; Esc returns focus to Preview button.
+
+- [x] **34.** Deep links — optional **Upload more…** / **Manage files** from blueprint Sources and Target sections open Manage on the correct tab (§4.1).
+  *Test:* from Sources section, open drawer on Sources tab.
+
+- [x] **35.** **Preview wide sheet** — different width from Manage (~`min(1100px, 92vw)` / ~75–80vw); horizontal scroll for overflowing columns; **sticky column headers** while scrolling sample rows (§4.1 planned polish).
+  *Test:* wide CSV preview uses most of the viewport width; scroll sideways for extra columns; scroll down and headers remain visible.
+
+Blueprint chrome (§4.2):
+
+- [x] **36.** **Blueprint rename + section collapse** — editable blueprint display names in the sidebar; each Target → Mapping section can **collapse / expand** (§4.2).
+  *Test:* rename “Blueprint 1” to a meaningful label and see it in the sidebar; collapse unused sections so the active one dominates the viewport.
+
+- [x] **37.** **Collapse Blueprints sidebar** — hide the left navigator to a thin expand rail so the configuration viewport gets more width (§4.2).
+  *Test:* click collapse on the Blueprints header → rail appears; configuration area widens; expand restores the full list.
+
+Blueprint step focus (§4.3):
+
+- [x] **38.** **Single-step navigator** — one config step visible at a time; section navigator highlights current step; click jumps to unlocked steps; gray out gated steps; keep **Prev** / **Next** (§4.3).
+  *Test:* with no root source, Mapping is grayed; after Sources + Target columns, click Mapping (or Next) opens it; current step stays highlighted in the navigator.
+
+Filter UX corrections (§5.3.3 / §5.3.7) — **Config UI only**; sample-compatible export (§1, §10):
+
+- [x] **39.** **Pre-filters per selected source (table scope)** — sequential list of **all sources on this blueprint**; each panel scoped to **that source’s alias only**; not “Root / Join tables.” Emit `blueprint.pre_filters` + `joins[].pre_filters` (§5.3.3).
+  *Test:* root + 2 included sources → three panels; root rules use only root alias; dept rules only `dept.*`; join ON UI untouched; export places secondary rules under the matching `joins[]` entry.
+
+- [x] **40.** **Post-filters after Mapping + target columns only** — navigator order ends `… → Mapping → Post-filters`; picker = mapped/target columns only; copy: output filters, not `emp.*` / `dept.*`. Cross-table “filter by other table” guidance points users to **pre-filters** on that source (§5.3.7).
+  *Test:* order is Mapping then Post-filters; picker shows `department_name` not `dept.name`; helper copy mentions mapping then filter.
+
+- [x] **41.** **Filter expression token list** — expression rows show scoped tokens (pre-filter = that source’s `alias.column`; post-filter = bare target names); click-to-insert when practical (§5.3.3).
+  *Test:* root expression shows `emp.*` only; post-filter expression shows target names only; no `alias__column` tokens in the list.
+
+- [x] **42.** **Sample-compatible post-filter export (UI adapter)** — assembler emits post-filters in **sample shape** (prefer `{ "type": "expression", "value": "<target_column …>" }` with unqualified names). Wizard may keep predicates for UX; download must not require engine package changes. Align FE validation with exported shape (§5.3.7, §7).
+  *Test:* export a post-filter on `department_name` → JSON matches sample style (expression + bare name); no `dept.name` / `emp__id` in `post_filters`; file changes only under `config_ui/`.
+
+Join ON progressive UX (§5.3.5) — **Config UI only**; sample-compatible predicates/groups; no CASE-on-ON JSON:
+
+- [x] **43.** **Match columns + merge-key validation** — default Join ON mode is key-pair list (upstream · joined); require ≥1 `col == col` merge key before Save; cascade shows plain-language errors; emit existing `conditions[]` predicates (§5.3.5).
+  *Test:* add LEFT join with one key pair → export has equality column condition; remove all column==column keys → Save blocked / cascade error.
+
+- [x] **44.** **Compound rules + recipes + ON summary** — Compound mode reuses condition builder (no expressions); recipe starters (single key, two-key AND, alternate OR); live ON summary in modal and Joins list (§5.3.5).
+  *Test:* recipe “alternate key OR” inserts nested OR group; Joins list shows human summary; Match ↔ Compound round-trips when possible.
+
+- [x] **45.** **Null/zero → default join-key helper** — guided helper for CASE-like keys with honest copy (prepare effective column or wait on §10.2); does not emit unsupported CASE-on-ON; optional path to simple key + pre-filter (§5.3.5). **Superseded by step 50** (helper removed; recipe opens Pre-join keys).
+  *Test:* open helper from recipe; copy explains unsupported CASE on ON; choosing “simple join on key” yields a normal merge-safe predicate only.
+
+Pre-join computed keys (§5.3.4, Option A) — **Config UI + §10.2 engine contract**; CASE-like join logic via derived keys before merge:
+
+- [x] **46.** **Pre-join keys — navigator + blueprint model** — new step between Pre-filters and Joins; `preJoinKeys[]` in blueprint session model; gate unlocked with root source; optional when single-source blueprint (§5.3.4).
+  *Test:* step appears in navigator order; persists keys in session; locked until Sources complete.
+
+- [x] **47.** **Pre-join key builder (Visual + Advanced)** — Add/Edit modal reuses derivation builder patterns (`CASE_WHEN`, COALESCE-style recipes, Advanced expression); upstream scope only (root + prior joins); output name + token `alias.column` in scoped pool (§5.3.4, §5.3.6).
+  *Test:* create `effective_venture_id` CASE for null/zero → 1; token list shows `c.effective_venture_id`; joined-table columns absent from picker.
+
+- [x] **48.** **Join ON references pre-join keys** — Match columns / Compound left operands include pre-join key outputs; ON summary shows computed key; cascade errors on missing or out-of-order refs (§5.3.4, §5.3.5).
+  *Test:* join `c.effective_venture_id == v.id`; broken ref blocks Save; summary readable on Joins list.
+
+- [x] **49.** **Export adapter + hydrator** — emit pre-join keys as `pre_join_derivations[]` separate from `joins[].conditions` and post-join `derivations[]`; round-trip for UI-supported subset (§5.3.4, §10.2 item 4). **Promoted to official contract in step 56 / parent 9.21.**
+  *Test:* export contains pre-join key definition + simple join equality; downloaded JSON does not put CASE on ON; hydrator restores wizard state.
+
+- [x] **50.** **Demote null/zero helper → pre-join key recipe** — recipe “Null or zero → default” opens Pre-join key builder with CASE_WHEN starter; remove or hide standalone Null/zero → default join mode; update Join ON copy to point users to Pre-join keys (§5.3.4, §5.3.5).
+  *Test:* venture_id example: recipe → pre-join key → Match columns join only; no OR-tree on ON required.
+
+Token pickers UX — large scoped lists need search (derivations + pre-join keys):
+
+- [x] **51.** **Searchable token sidebar (shared)** — shared filter-as-you-type token list for Advanced (and other long token panels): search box filters `alias.column` / `deriv.*` labels; empty state when no matches; click still inserts at caret / into expression. Reuse in **Derivation** and **Pre-join key** modals (§5.3.4, §5.3.6).
+  *Test:* type a partial column name in Derivation Advanced sidebar → list narrows; same control in Pre-join key Advanced sidebar; clear search restores full scoped list.
+
+- [x] **52.** **Token pool panels on section pages** — Derivations “Token pool” and Pre-join keys “Upstream token pool” use the same searchable list pattern when lists are long (§5.3.4, §5.3.6).
+  *Test:* with many columns, filter the section token pool without opening the modal.
+
+Resizable shell panels (§4.4) — Cursor-style drag dividers for Blueprints sidebar + step navigator:
+
+- [x] **53.** **Shared horizontal resize handle** — reusable divider: ↔ cursor on hover, pointer-drag width, min/max clamps, double-click reset, keyboard nudge, `sessionStorage` persistence helper; no loud chrome (§3.4, §4.4).
+  *Test:* unit/hook or component test for clamp + persist; hover/drag/double-click behave in isolation.
+
+- [x] **54.** **Resizable Blueprints sidebar** — expanded sidebar width drag-resizable vs main viewport; collapse rail unchanged; expand restores last width (§4.2, §4.4).
+  *Test:* drag widen/narrow; collapse then expand keeps custom width; export JSON unaffected.
+
+- [x] **55.** **Resizable step navigator** — step rail width drag-resizable vs step body (§4.3, §4.4).
+  *Test:* drag navigator wider; step body still scrolls; preference survives refresh in-session.
+
+Engine Phase 9 alignment (§10.2) — parent **9.6–9.9** / **9.13** / **9.20–9.21** landed (`pre_join_derivations` official; Option A sample shipped):
+
+- [x] **56.** **Promote pre-join keys to official contract** — drop “provisional / omit for G0” language; export allowed when keys exist; G0 via engine schema passes; §5.3.4 + step **49** notes updated (§10.2 item 4 / parent **9.21**).
+  *Test:* export config with `pre_join_derivations` + simple ON → `validate` against parent schema succeeds; hydrator round-trips.
+
+- [ ] **57.** **Re-bind sample contract to expanded `sampleConfig.json`** — primary examples include nested join ON, nested pre/post filters, CASE/`LIKE` derivations, use cases C/D (§1, §10.1, engine **9.13**).
+  *Test:* Load/import kitchen-sink sample blueprints into UI without inventing fields; preview JSON matches sample shape.
+
+- [ ] **58.** **Post-filter dual export** — allow predicate/group **and** expression forms on target columns per engine **9.4** / sample (supersede step **42** expression-only preference when samples show both) (§5.3.7, §10.2 item 1).
+  *Test:* export one nested group post-filter and one expression post-filter; both validate.
+
+- [ ] **59.** **Freeze filter expression dialect** — emit `alias.column` (pre) / bare target names (post) consistently with Phase 9 samples; no `alias__column` in downloaded JSON (§10.2 item 3).
+  *Test:* expression token insert + export matches expanded sample dialect.
+
+- [ ] **60.** **Acceptance re-check vs kitchen-sink** — re-run acceptance **19–25** / **20** (compound ON) against expanded sample; confirm pre-join key stakeholder path (null/zero → default → Match columns) end-to-end in UI (§5.3.4, engine **9.20**).
+  *Test:* build stakeholder venture-style join in UI → export → parent `validate` + `run` succeeds.
+
+### Acceptance (19–30)
+
+Verified 2026-07-14 via API script `backend/tests/acceptance_19_25_api.py` + static FE review:
+
+- [x] **19.** Use case **A** — 1 source, 1 target → valid downloadable JSON (after step **17**).
+- [x] **20.** Use case **B** — join with compound ON conditions (AND/OR groups), 1 target (after steps **10**, **13**, **17**).
+- [x] **21.** Use case **C** — 2+ blueprints, different sources (after steps **5**, **8**, **17**).
+- [x] **22.** Use case **D** — 2+ blueprints, same source, different mappings (after steps **5**, **8**, **13**, **17**).
+- [x] **23.** Target CSV data rows stripped with warning (verify at step **6**).
+- [x] **24.** Loaded config round-trips through edit flow (after step **18**).
+- [x] **25.** G0 passes on exported JSON for all supported scenarios (after step **17**).
+- [x] **26.** FE has zero dependency on `csv_data_transformer` Python package.
+- [x] **27.** UI matches §3.4 — professional, restrained, not plain defaults (review from step **2** onward).
+- [x] **28.** User sees validation feedback without hunting for errors (after steps **14**, **17**).
+- [x] **29.** Available column context visible during filter/join/derive/map steps (after steps **9–13**).
+- [x] **30.** Every dropdown is searchable (verify from step **3** onward).
