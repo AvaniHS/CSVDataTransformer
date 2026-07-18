@@ -3,9 +3,9 @@
 
 | Field         | Value                                                  |
 | ------------- | ------------------------------------------------------ |
-| Version       | 0.11                                                   |
-| Status        | **Phase 1 complete** — Phase 9 UI alignment + polish polish complete (checklist **57–69**) |
-| Parent engine | `[docs/REQUIREMENTS.md](../docs/REQUIREMENTS.md)` v1.7 (Phase 9) |
+| Version       | 0.12                                                   |
+| Status        | **Phase 1 complete** — Phase 9 polish **57–69** done; **Phase 10** (per-join left/right keys) contract locked — see parent CR |
+| Parent engine | [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) v1.8 (Phase 10 CR locked) |
 
 
 ---
@@ -793,7 +793,7 @@ Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Ite
 | 1 | **Post-filter predicates** | **Resolved** (engine **9.4**) — nested predicate/group **and** expression on unqualified target columns. Sample A.3 demonstrates both. UI dual export: checklist **58**. |
 | 2 | **Post-filter meaning** | **Resolved** (engine **9.4**) — after mappings on **target** columns only. Cross-table → source/join `pre_filters`. |
 | 3 | **Filter expression dialect** | **Resolved** (engine **9.4** + samples) — prefer `alias.column` (pre) / bare target names (post). UI freeze emit: checklist **59**. |
-| 4 | **Pre-join computed keys** | **Resolved** (engine **9.1** / **9.6–9.9** / **9.21**) — official field `pre_join_derivations[]` after `pre_filters`, before joins; schema + runtime accept it. UI export is first-class (checklist **56**). |
+| 4 | **Pre-join computed keys** | **Phase 9 resolved** via blueprint `pre_join_derivations[]`. **Superseded for new work by Phase 10** — per-join `left_derivations` / `right_derivations` ([`docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md`](../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md)). Top-level field deprecated with migrate-on-import. |
 | 5 | **Expression join ON** | **Resolved / rejected** (engine **9.2–9.3**) — predicates/groups only; CASE-like keys via `pre_join_derivations`. |
 | 6 | **Kitchen-sink sample** | **Resolved / shipped** — [`sampleConfig.json`](../sampleConfig.json) Option A catalog is the primary UI contract. |
 
@@ -809,6 +809,7 @@ Engine track: [`docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md) **Phase 9**. Ite
 | `[docs/CONFIG_TEMPLATE.md](../docs/CONFIG_TEMPLATE.md)`     | Config field reference                           |
 | `[schema/config.schema.json](../schema/config.schema.json)` | Output JSON Schema                               |
 | `[sampleConfig.json](../sampleConfig.json)`                 | Primary sample structure (UI contract)           |
+| `[docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md](../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md)` | Phase 10 CR — per-join left/right key derivations |
 
 
 ---
@@ -1016,6 +1017,15 @@ UX / adapter polish after Phase 9 acceptance (§5.3.4–§5.3.5, §5.3.6, §5.3.
 
 - [x] **69.** **DERIVED mapping G0 reference contract** — Mapping **Derived column** must emit `source_type: "DERIVED"` with `source_value: "deriv.{name}"` where `{name}` matches `[a-zA-Z_][\w]*` (engine G0). Derivation modal blocks invalid output names (no spaces/hyphens); cascade messages call out invalid DERIVED refs; FE/BE adapters normalize bare identifiers to `deriv.{name}` and reject otherwise with a clear build error (§5.3.6, §5.3.8, §7).
   *Test:* derivation named `full_name` → mapping picks `deriv.full_name` → G0 passes; name `full name` blocked in UI; bare `full_name` on a DERIVED row exports as `deriv.full_name`; covered by `mappings.test.ts` + assembler normalize helper.
+
+Engine Phase 10 — per-join left/right keys ([`../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md`](../docs/PHASE_10_JOIN_SIDE_DERIVATIONS.md)). **Start UI steps only after parent 10.2–10.4 land:**
+
+- [ ] **70.** **Remove global Pre-join keys step** — drop navigator step; migrate session `preJoinKeys` into join-scoped model; import hydrates top-level `pre_join_derivations` → first join `left_derivations` (parent **10.9** / CR §6).
+- [ ] **71.** **Join modal — Derive left / Derive right** — buttons + key lists; reuse derivation builder; left token pool = upstream aliases; right = join alias only; export `joins[].left_derivations` / `right_derivations` (parent **10.10–10.11**). Continuous return to Match columns: new key appears in ON dropdowns immediately.
+- [ ] **72.** **Cascade + recipes + acceptance** — null/zero recipe opens Derive left on active join; cascade validates scoped refs; round-trip kitchen-sink + `manual_advanced` after sample migration (parent **10.12**).
+- [ ] **73.** **Seamless Native CASE for complex scenarios** — Conditional keys/derivations **default to Native CASE** (not empty Advanced). Progressive WHEN branches (add/reorder/delete) with the same searchable predicate/group builder as filters; THEN/ELSE with column picker; live one-line + structured preview; recipes (null/zero, blank→default, starter multi-branch). Soft nudge to chain a second key when branch count is high. Errors in plain language — never “numexpr” / “Python keyword” (parent **10.13** / **10.16** / CR §6.1).
+- [ ] **74.** **SQL paste recovery (not a dead end)** — Detect `CASE WHEN` / `END` / ` AS name` in Advanced. Show short explanation + primary action **Switch to Native CASE** (clears invalid Advanced, opens CASE builder). Block assemble/export until resolved; optional best-effort parse of simple WHEN/THEN later — never silent corruption (parent **10.16**; pairs with G0 **10.14**).
+- [ ] **75.** **Complex CASE acceptance walkthrough** — Configure a multi-branch join key and a chained follow-on derivation entirely in UI; export validates and runs; no forced hand-edit of JSON (parent **10.17**).
 
 ### Acceptance (19–30)
 
